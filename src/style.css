@@ -34,9 +34,8 @@ html, body {
   display: block;
   width: 100% !important;
   height: 100% !important;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-  filter: saturate(1.18) contrast(1.04);
+  image-rendering: auto;
+  filter: saturate(1.12) contrast(1.02);
 }
 
 /* CRT：扫描线 + 暗角，让低分辨率画面更像是老电视 */
@@ -45,10 +44,10 @@ html, body {
   inset: 0;
   pointer-events: none;
   z-index: 6;
-  opacity: 0.5;
+  opacity: 0.28;
   background:
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.22) 0 1px, rgba(0, 0, 0, 0) 1px 4px),
-    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 52%, rgba(0, 0, 0, 0.55) 100%);
+    repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0 1px, rgba(0, 0, 0, 0) 1px 3px),
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 62%, rgba(0, 0, 0, 0.4) 100%);
 }
 
 .flash {

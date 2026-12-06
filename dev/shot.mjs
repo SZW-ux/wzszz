@@ -84,6 +84,8 @@ if (evalExpr) {
   const result = await send('Runtime.evaluate', { expression: evalExpr, awaitPromise: true });
   if (result.result?.exceptionDetails) {
     console.error('eval error:', JSON.stringify(result.result.exceptionDetails));
+  } else if (result.result?.result) {
+    console.log('eval =>', JSON.stringify(result.result.result.value));
   }
   await sleep(1200);
 }

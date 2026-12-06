@@ -144,8 +144,8 @@ export class Player {
 
     // 人物脚下的像素投影
     this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.8, 10),
-      new THREE.MeshBasicMaterial({ color: 0x122a0d, transparent: true, opacity: 0.34, depthWrite: false })
+      new THREE.CircleGeometry(0.85, 24),
+      new THREE.MeshBasicMaterial({ color: 0x0d1f09, transparent: true, opacity: 0.2, depthWrite: false })
     );
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.y = 0.02;
@@ -200,7 +200,7 @@ export class Player {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(1.25, 12), this.ringGlowMaterial);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(1.25, 28), this.ringGlowMaterial);
     glow.rotation.x = -Math.PI / 2;
     glow.position.y = 0.03;
     this.possessionRing.add(glow);
@@ -569,7 +569,7 @@ export class Ball {
 
     // 高空球地面投影，方便判断球的落点
     this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.55, 10),
+      new THREE.CircleGeometry(0.55, 20),
       new THREE.MeshBasicMaterial({ color: 0x122a0d, transparent: true, opacity: 0.28, depthWrite: false })
     );
     this.shadow.rotation.x = -Math.PI / 2;

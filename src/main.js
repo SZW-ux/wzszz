@@ -28,7 +28,7 @@ const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
 // 窗口越窄，镜头越要退远，保证整条球场 + 两侧球门始终在画面里
 function updateFrustum() {
   const aspect = window.innerWidth / window.innerHeight;
-  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 4) / aspect;
+  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 9) / aspect;
   const view = Math.max(VIEW_SIZE, needView);
   const halfWidth = (view * aspect) / 2;
   camera.left = -halfWidth;
@@ -47,24 +47,35 @@ const camBase = new THREE.Vector3(
 camera.position.copy(camBase);
 camera.lookAt(0, 0, 0);
 
-// 像素化渲染：先画在 288p 的低分辨率缓冲里，再用 CSS 放大成满屏
-const PIXEL_HEIGHT = 288;
-const renderer = new THREE.WebGLRenderer({ antialias: false });
-renderer.setPixelRatio(1);
+// 全分辨率渲染：几何与线条保持锐利，只有贴图仍是像素风
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.NoToneMapping;
 
 function resizeRenderer() {
-  const aspect = window.innerWidth / window.innerHeight;
-  renderer.setSize(Math.max(1, Math.round(PIXEL_HEIGHT * aspect)), PIXEL_HEIGHT, false);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
 }
 resizeRenderer();
-renderer.domElement.classList.add('pixel-canvas');
 app.appendChild(renderer.domElement);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.86));
-const sun = new THREE.DirectionalLight(0xffffff, 0.55);
-sun.position.set(30, 70, 24);
+scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+const sun = new THREE.DirectionalLight(0xfff4dc, 0.95);
+sun.position.set(26, 46, -18);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1536, 1536);
+sun.shadow.camera.left = -34;
+sun.shadow.camera.right = 34;
+sun.shadow.camera.top = 46;
+sun.shadow.camera.bottom = -46;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 160;
+sun.shadow.bias = -0.0006;
+sun.shadow.normalBias = 0.03;
 scene.add(sun);
-const fillLight = new THREE.DirectionalLight(0xdfe9ff, 0.22);
+const fillLight = new THREE.DirectionalLight(0xdfe9ff, 0.24);
 fillLight.position.set(-20, 24, -30);
 scene.add(fillLight);
 
@@ -91,6 +102,15 @@ redFormation.forEach(([x, z, isGoalkeeper, role], index) => {
 });
 blueFormation.forEach(([x, z, isGoalkeeper, role], index) => {
   players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, scene }));
+});
+
+// 阴影：地面接收、实体投射；透明物（球网、标记）不参与投影
+scene.traverse((obj) => {
+  if (!obj.isMesh) return;
+  const mat = obj.material;
+  const transparent = Array.isArray(mat) ? mat.some((m) => m.transparent) : mat.transparent;
+  obj.castShadow = !transparent;
+  obj.receiveShadow = !transparent;
 });
 
 let human = players[0];
@@ -645,7 +665,7 @@ function animate() {
   elapsed += dt;
 
   // 镜头轻微跟随球，形成斜俯视摇摄；击球/进球时叠加像素震动
-  const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.16, -2.2, 2.2);
+  const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.13, -1.6, 1.6);
   const targetFollowX = THREE.MathUtils.clamp(ball.pos.x * 0.12, -1.6, 1.6);
   const followLerp = Math.min(1, dt * 2.2);
   followZ += (targetFollowZ - followZ) * followLerp;

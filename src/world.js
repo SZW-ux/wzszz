@@ -5,7 +5,7 @@ export const FIELD = {
   halfWidth: 20,
   halfLength: 26,
   goalHalfWidth: 6,
-  goalDepth: 3.6,
+  goalDepth: 2.8,
   goalHeight: 3.1,
 };
 
@@ -31,7 +31,7 @@ function line(width, depth, x, z) {
 function buildGoal(scene, z, sign) {
   const { goalHalfWidth: gw, goalHeight: gh, goalDepth: gd } = FIELD;
   const frameColor = 0xf8fbf4;
-  const postWidth = 0.3;
+  const postWidth = 0.38;
   const backZ = z + sign * gd;
 
   // 门内暗色地面：斜俯视时这一块阴影能让球门立刻"认出"是门
@@ -66,7 +66,7 @@ function buildGoal(scene, z, sign) {
     transparent: true,
     side: THREE.DoubleSide,
     depthWrite: false,
-    opacity: 0.7,
+    opacity: 0.55,
   });
   const back = new THREE.Mesh(new THREE.PlaneGeometry(gw * 2, gh), netMaterial);
   back.position.set(0, gh / 2, backZ);
@@ -134,7 +134,7 @@ export function createWorld(scene) {
   const surround = surroundTexture.clone();
   surround.wrapS = THREE.RepeatWrapping;
   surround.wrapT = THREE.RepeatWrapping;
-  surround.repeat.set(18, 22);
+  surround.repeat.set((hw * 2 + 90) / 7, (hl * 2 + 90) / 7);
   surround.needsUpdate = true;
   const outer = new THREE.Mesh(
     new THREE.PlaneGeometry(hw * 2 + 90, hl * 2 + 90),
@@ -148,7 +148,8 @@ export function createWorld(scene) {
   const pitch = pitchTexture.clone();
   pitch.wrapS = THREE.RepeatWrapping;
   pitch.wrapT = THREE.RepeatWrapping;
-  pitch.repeat.set(1, 8);
+  // 让贴图在 x/z 两个方向的覆盖率一致，像素不会被拉长成条
+  pitch.repeat.set((hw * 2) / 6, (hl * 2) / 6);
   pitch.needsUpdate = true;
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(hw * 2, hl * 2),
@@ -156,6 +157,19 @@ export function createWorld(scene) {
   );
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
+
+  // 割草条纹：半透明暗色长条叠加，比用贴图重复更干净
+  const stripeCount = 9;
+  const stripeDepth = (hl * 2) / stripeCount;
+  for (let i = 0; i < stripeCount; i += 2) {
+    const stripe = new THREE.Mesh(
+      new THREE.PlaneGeometry(hw * 2, stripeDepth),
+      new THREE.MeshBasicMaterial({ color: 0x0b2007, transparent: true, opacity: 0.16, depthWrite: false })
+    );
+    stripe.rotation.x = -Math.PI / 2;
+    stripe.position.set(0, 0.012, -hl + stripeDepth / 2 + i * stripeDepth);
+    scene.add(stripe);
+  }
 
   // 边线与端线
   scene.add(line(0.24, hl * 2, -hw, 0));
@@ -167,7 +181,7 @@ export function createWorld(scene) {
   scene.add(line(hw * 2, 0.2, 0, 0));
 
   const centerCircle = new THREE.Mesh(
-    new THREE.RingGeometry(4.1, 4.35, 28),
+    new THREE.RingGeometry(4.1, 4.35, 96),
     new THREE.MeshBasicMaterial({ color: 0xf4f8ef, side: THREE.DoubleSide })
   );
   centerCircle.rotation.x = -Math.PI / 2;
@@ -175,7 +189,7 @@ export function createWorld(scene) {
   scene.add(centerCircle);
 
   const spot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.28, 8),
+    new THREE.CircleGeometry(0.3, 20),
     new THREE.MeshBasicMaterial({ color: 0xf4f8ef })
   );
   spot.rotation.x = -Math.PI / 2;
