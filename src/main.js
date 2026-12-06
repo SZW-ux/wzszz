@@ -126,11 +126,11 @@ function endMatch(winner) {
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
   if (winner === 'red') {
-    resultTitle.textContent = '金球！你赢了';
-    resultText.textContent = '红队进球，比赛立即结束。';
+    resultTitle.textContent = '红队获胜';
+    resultText.textContent = '金球制胜！红队进球，比赛结束。';
   } else {
-    resultTitle.textContent = '金球！AI 获胜';
-    resultText.textContent = '蓝队进球，再试一次吧。';
+    resultTitle.textContent = '蓝队获胜';
+    resultText.textContent = '金球制胜！蓝队进球，比赛结束。';
   }
 }
 
