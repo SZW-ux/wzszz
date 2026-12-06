@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>方块五人制 · 金球制胜</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app"></div>
+
+  <div id="hud" class="hud hidden">
+    <div class="hud-side hud-red">红队 · 你</div>
+    <div class="hud-center">金球制胜 · 先进球即获胜</div>
+    <div class="hud-side hud-blue">蓝队 · AI</div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="start-screen" class="overlay">
+    <div class="panel">
+      <h1>方块五人制</h1>
+      <p class="subtitle">3D 像素足球 · 金球制胜</p>
+      <div class="rules">
+        <p>你控制红队，蓝队由 AI 控制。</p>
+        <p>五人制简化规则：出界重开，没有犯规。</p>
+        <p>任意一方进球，比赛立即结束。</p>
+      </div>
+      <div class="controls">
+        <div><span class="key">W A S D</span> 移动</div>
+        <div><span class="key">Shift</span> 加速</div>
+        <div><span class="key">J</span> 传球给队友</div>
+        <div><span class="key">K / 空格</span> 射门</div>
+      </div>
+      <button id="start-button" class="pixel-button">开始比赛</button>
+    </div>
+  </div>
+
+  <div id="result-screen" class="overlay hidden">
+    <div class="panel">
+      <h1 id="result-title">比赛结束</h1>
+      <p id="result-text" class="subtitle"></p>
+      <button id="restart-button" class="pixel-button">再来一局</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
