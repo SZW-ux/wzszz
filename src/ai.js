@@ -42,6 +42,39 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
   }
 }
 
+// AI 出脚前先蓄力一小段时间，脚下的蓄力条会跟着涨，出脚更有预兆
+export function aiKick(ball, player, toX, toZ, power, team, type = 'pass', loft = 0) {
+  if (player.pendingKick) return false;
+  const duration = type === 'shoot' ? (loft > 0.3 ? 0.6 : 0.55) : loft > 0.3 ? 0.46 : 0.34;
+  player.pendingKick = { ball, toX, toZ, power, team, type, loft, timer: duration, duration };
+  player.charge.active = true;
+  player.charge.progress = 0.15;
+  player.charge.type = type;
+  return true;
+}
+
+function processPendingKicks(players, ball, dt) {
+  for (const player of players) {
+    if (!player.pendingKick) {
+      if (!player.isHuman) player.charge.active = false;
+      continue;
+    }
+    const kick = player.pendingKick;
+    kick.timer -= dt;
+    player.charge.active = true;
+    player.charge.type = kick.type;
+    player.charge.progress = clamp(0.15 + 0.85 * (1 - kick.timer / kick.duration), 0, 1);
+    if (kick.timer > 0) continue;
+
+    player.pendingKick = null;
+    player.charge.active = false;
+    // 蓄力途中被断球就不出脚，避免球瞬移
+    if (dist(player.pos, ball.pos) < 3.4 && ball.y < 2.4) {
+      kickBall(kick.ball, player.pos.x, player.pos.y, kick.toX, kick.toZ, kick.power, kick.team, player, kick.type, kick.loft);
+    }
+  }
+}
+
 export function startTackle(player, targetX, targetZ) {
   if (player.tackleCooldown > 0 || player.tackleTimer > 0) return false;
   const dx = targetX - player.pos.x;
@@ -139,6 +172,7 @@ function findPassTarget(player, team, allPlayers, dir) {
 }
 
 function planGoalkeeper(player, team, allPlayers, ball, carrier) {
+  if (player.pendingKick) return;
   const dir = dirOf(team);
   const ownGoalZ = -dir * (FIELD.halfLength - 2.2);
   const ballToGoal = Math.abs(ball.pos.y - ownGoalZ);
@@ -152,9 +186,9 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
   if (carrier === player && player.kickCooldown <= 0 && player.holdTimer <= 0) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
-      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 20, team, player, 'pass');
+      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 20, team, 'pass');
     } else {
-      kickBall(ball, player.pos.x, player.pos.y, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 22, team, player, 'pass');
+      aiKick(ball, player, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 22, team, 'pass');
     }
     player.kickCooldown = 1.3;
     setIntent(player, 'recover', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.65);
@@ -176,6 +210,7 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
 }
 
 function planCarrier(player, team, allPlayers, ball) {
+  if (player.pendingKick) return;
   const dir = dirOf(team);
   const goalZ = dir * FIELD.halfLength;
   const goalDistance = Math.abs(player.pos.y - goalZ);
@@ -187,7 +222,7 @@ function planCarrier(player, team, allPlayers, ball) {
       ? clamp(-Math.sign(opponentKeeper.pos.x || 1) * 3.8, -5, 5)
       : clamp(player.pos.x * 0.2, -4.5, 4.5);
     const power = clamp(21 + goalDistance * 0.4, 22, 30);
-    kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot');
+    aiKick(ball, player, aimX, goalZ, power, team, 'shoot');
     player.kickCooldown = 1.1;
     setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.8);
     return;
@@ -202,7 +237,7 @@ function planCarrier(player, team, allPlayers, ball) {
       const power = clamp(25 + goalDistance * 0.28, 26, 33);
       // 门将站位靠边时改用挑射，越过门将
       const lofted = opponentKeeper && Math.abs(opponentKeeper.pos.x) > 3.5 && Math.random() < 0.4;
-      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot', lofted ? 0.55 : 0);
+      aiKick(ball, player, aimX, goalZ, power, team, 'shoot', lofted ? 0.55 : 0);
       player.kickCooldown = 1.3;
       setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.8);
       return;
@@ -214,7 +249,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const callDistance = dist(player.pos, callingMate.pos);
     const callLane = laneScore(player.pos, callingMate.pos, allPlayers, team);
     if (callDistance > 4 && callDistance < 28 && callLane > 1.5) {
-      kickBall(ball, player.pos.x, player.pos.y, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(12 + callDistance * 0.5, 14, 26), team, player, 'pass');
+      aiKick(ball, player, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(12 + callDistance * 0.5, 14, 26), team, 'pass');
       player.kickCooldown = 0.7;
       setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.75);
       return;
@@ -229,15 +264,13 @@ function planCarrier(player, team, allPlayers, ball) {
     if (target) {
       const distance = dist(player.pos, target.pos);
       const loftPower = clamp(15 + distance * 0.5, 17, 28);
-      kickBall(
+      aiKick(
         ball,
-        player.pos.x,
-        player.pos.y,
+        player,
         target.pos.x + target.vel.x * 0.6,
         target.pos.y + target.vel.y * 0.6,
         loftPower,
         team,
-        player,
         'pass',
         0.85
       );
@@ -251,7 +284,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
       const distance = dist(player.pos, mate.pos);
-      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(12 + distance * 0.55, 14, 27), team, player, 'pass');
+      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(12 + distance * 0.55, 14, 27), team, 'pass');
       player.kickCooldown = 0.8;
       setIntent(player, 'support', player.pos.x - dir * 3, player.pos.y - dir * 2, 0.75);
       return;
@@ -263,7 +296,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
       const distance = dist(player.pos, mate.pos);
-      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, clamp(11 + distance * 0.48, 13, 24), team, player, 'pass');
+      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, clamp(11 + distance * 0.48, 13, 24), team, 'pass');
       player.kickCooldown = 0.9;
       setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.7);
       return;
@@ -431,6 +464,21 @@ function executeIntent(player, ball, dt, team, aerial = false) {
     return;
   }
 
+  // 蓄力出脚时站稳脚步，把球护在脚前
+  if (player.pendingKick) {
+    player.vel.multiplyScalar(1 - Math.min(1, dt * 6));
+    if (!aerial && dist(player.pos, ball.pos) < 2.8) {
+      ball.pos.x += (player.pos.x + player.facing.x * 1.55 - ball.pos.x) * Math.min(1, dt * 8);
+      ball.pos.y += (player.pos.y + player.facing.y * 1.55 - ball.pos.y) * Math.min(1, dt * 8);
+      ball.vel.set(0, 0);
+      ball.y = 0.5;
+      ball.vy = 0;
+      ball.lastTouchTeam = team;
+      ball.lastTouchPlayer = player;
+    }
+    return;
+  }
+
   steer(player, intent.target, dt, intent.scale);
 
   if (!aerial && intent.type === 'dribble' && dist(player.pos, ball.pos) < 2.2 && player.vel.lengthSq() > 0.5) {
@@ -475,6 +523,8 @@ export function resetAI() {
 }
 
 export function updateAI(players, ball, dt) {
+  processPendingKicks(players, ball, dt);
+
   // 高空球时按预计落点跑位，而不是追着当前的影子跑
   const aerial = ball.y > 1.5;
   let planningBall = ball;

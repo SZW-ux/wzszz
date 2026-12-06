@@ -11,10 +11,6 @@ const startScreen = document.getElementById('start-screen');
 const resultScreen = document.getElementById('result-screen');
 const resultTitle = document.getElementById('result-title');
 const resultText = document.getElementById('result-text');
-const chargeEl = document.getElementById('charge');
-const chargeFill = document.getElementById('charge-fill');
-const chargeLabel = document.getElementById('charge-label');
-const chargeValue = document.getElementById('charge-value');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2e5d24);
@@ -70,30 +66,21 @@ let restartState = null;
 const clock = new THREE.Clock();
 
 const CHARGE_KEYS = { KeyJ: 'pass', KeyK: 'shoot', Space: 'shoot', KeyU: 'loftpass', KeyI: 'loftshot' };
-const CHARGE_LABELS = { pass: '传球蓄力', shoot: '射门蓄力', loftpass: '高空挑传蓄力', loftshot: '挑射蓄力' };
 const CHARGE_MAX = 1.1;
 let chargeKey = null;
 let chargeTime = 0;
 
-function setChargeUI() {
-  const percent = Math.round(Math.min(1, chargeTime / CHARGE_MAX) * 100);
-  chargeEl.classList.remove('hidden');
-  chargeFill.style.width = `${percent}%`;
-  chargeValue.textContent = `${percent}%`;
-  chargeLabel.textContent = CHARGE_LABELS[CHARGE_KEYS[chargeKey]] || '蓄力';
-  chargeFill.style.background = percent < 50 ? '#6ee06e' : percent < 85 ? '#f0c419' : '#ff5b4d';
-  chargeEl.classList.toggle('full', percent >= 99);
-}
-
-function hideChargeUI() {
-  chargeEl.classList.add('hidden');
-  chargeEl.classList.remove('full');
+// 蓄力时把人脚下的 3D 蓄力条点亮
+function applyChargeVisual(active, progress, type) {
+  human.charge.active = active;
+  human.charge.progress = progress;
+  human.charge.type = type;
 }
 
 function resetCharge() {
   chargeKey = null;
   chargeTime = 0;
-  hideChargeUI();
+  applyChargeVisual(false, 0, 'pass');
 }
 
 function showToast(text, duration = 1400) {
@@ -106,6 +93,7 @@ function setControlled(player) {
   if (human) {
     human.tackleTimer = 0;
     human.calling = false;
+    human.charge.active = false;
   }
   for (const item of players) item.isHuman = false;
   player.isHuman = true;
@@ -147,6 +135,10 @@ function resetMatch() {
     player.hasBall = false;
     player.kickFlash.visible = false;
     player.possessionRing.visible = false;
+    player.pendingKick = null;
+    player.charge.active = false;
+    player.charge.progress = 0;
+    player.chargeBar.visible = false;
   }
   setControlled(players[0]);
   resetCharge();
@@ -244,11 +236,20 @@ function updateCharge(dt, canCharge) {
 
   if (chargeKey) {
     chargeTime = Math.min(chargeTime + dt, CHARGE_MAX);
-    setChargeUI();
+    applyChargeVisual(true, Math.min(1, chargeTime / CHARGE_MAX), CHARGE_KEYS[chargeKey]);
     // 蓄力时放慢脚步，站稳再出脚
     human.vel.multiplyScalar(1 - Math.min(1, dt * 3));
+    // 球稳在脚前，配合脚下蓄力条
+    if (human.pos.distanceTo(ball.pos) < 2.8 && ball.y < 1.6) {
+      const t = Math.min(1, dt * 8);
+      ball.pos.x += (human.pos.x + human.facing.x * 1.55 - ball.pos.x) * t;
+      ball.pos.y += (human.pos.y + human.facing.y * 1.55 - ball.pos.y) * t;
+      ball.vel.set(0, 0);
+      ball.y = 0.5;
+      ball.vy = 0;
+    }
   } else {
-    hideChargeUI();
+    applyChargeVisual(false, 0, 'pass');
   }
 }
 
@@ -409,6 +410,10 @@ function handleTackles() {
 function beginRestart(type, team, x, z) {
   resetCharge();
   input.clearReleases();
+  for (const player of players) {
+    player.pendingKick = null;
+    player.charge.active = false;
+  }
   let candidates = players.filter((player) => player.team === team);
   if (type === 'goalkick') {
     candidates = candidates.filter((player) => player.isGoalkeeper);

@@ -3,6 +3,9 @@ import { ballTexture } from './textures.js';
 
 const SKIN = 0xe0ac74;
 const SHORTS = 0x222222;
+const CHARGE_SEGMENTS = 8;
+const CHARGE_SEGMENT_STEP = 0.62;
+const CHARGE_OFFSET_Z = 2.55;
 
 function part(width, height, depth, color, x, y, z) {
   const mesh = new THREE.Mesh(
@@ -61,6 +64,9 @@ export class Player {
     this.dribbling = false;
     this.hasBall = false;
     this.anim = { type: 'idle', timer: 0, duration: 0, side: 1 };
+    // 蓄力状态：玩家长按按键、AI 出脚前的助跑蓄力都写在这里，用于脚下的蓄力条
+    this.charge = { active: false, progress: 0, type: 'pass' };
+    this.pendingKick = null;
     this.scene = scene;
 
     const parts = buildPlayerMesh(team, isGoalkeeper);
@@ -142,6 +148,31 @@ export class Player {
     }
     this.kickFlash.visible = false;
     scene.add(this.kickFlash);
+
+    // 脚下蓄力条：像素方块拼成的进度条，平放在球员身前的地面上
+    this.chargeSegments = [];
+    this.chargeBar = new THREE.Group();
+    const chargeBack = new THREE.Mesh(
+      new THREE.BoxGeometry(CHARGE_SEGMENTS * CHARGE_SEGMENT_STEP + 0.3, 0.08, 0.72),
+      new THREE.MeshBasicMaterial({ color: 0x0d1410, transparent: true, opacity: 0.7, depthWrite: false })
+    );
+    chargeBack.position.y = 0.04;
+    this.chargeBar.add(chargeBack);
+    const segmentGeometry = new THREE.BoxGeometry(0.46, 0.16, 0.56);
+    for (let i = 0; i < CHARGE_SEGMENTS; i += 1) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0x2a3a26,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+      });
+      const segment = new THREE.Mesh(segmentGeometry, material);
+      segment.position.set((i - (CHARGE_SEGMENTS - 1) / 2) * CHARGE_SEGMENT_STEP, 0.1, 0);
+      this.chargeBar.add(segment);
+      this.chargeSegments.push({ mesh: segment, material });
+    }
+    this.chargeBar.visible = false;
+    scene.add(this.chargeBar);
 
     scene.add(this.mesh);
   }
@@ -297,6 +328,22 @@ export class Player {
       this.kickFlash.rotation.y = time * 9;
       this.kickFlash.scale.setScalar(0.6 + burst * 1.1);
       this.flashMaterial.opacity = 0.9 * (1 - burst);
+    }
+
+    // 脚下蓄力条：进度条排在球员与镜头之间，避免被身体挡住
+    this.chargeBar.visible = this.charge.active;
+    if (this.charge.active) {
+      const progress = THREE.MathUtils.clamp(this.charge.progress, 0, 1);
+      this.chargeBar.position.set(this.pos.x, 0, this.pos.y + CHARGE_OFFSET_Z);
+      const filled = Math.max(1, Math.ceil(progress * CHARGE_SEGMENTS - 0.001));
+      const color = progress < 0.5 ? 0x6ee06e : progress < 0.85 ? 0xf0c419 : 0xff5b4d;
+      const blink = progress >= 0.99 ? 0.55 + Math.abs(Math.sin(time * 14)) * 0.45 : 1;
+      for (let i = 0; i < CHARGE_SEGMENTS; i += 1) {
+        const segment = this.chargeSegments[i];
+        const on = i < filled;
+        segment.material.color.setHex(on ? color : 0x2a3a26);
+        segment.material.opacity = on ? 0.92 * blink : 0.2;
+      }
     }
 
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
