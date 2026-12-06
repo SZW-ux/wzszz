@@ -127,6 +127,13 @@ html, body {
   text-align: left;
 }
 
+.hint {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
 .key {
   display: inline-block;
   min-width: 62px;

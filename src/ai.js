@@ -36,6 +36,26 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null) {
   }
 }
 
+export function startTackle(player, targetX, targetZ) {
+  if (player.tackleCooldown > 0 || player.tackleTimer > 0) return false;
+  const dx = targetX - player.pos.x;
+  const dz = targetZ - player.pos.y;
+  const length = Math.hypot(dx, dz) || 1;
+  player.tackleDir.set(dx / length, dz / length);
+  player.tackleTimer = 0.38;
+  player.tackleCooldown = 1.6;
+  player.vel.set(player.tackleDir.x * player.speed * 1.7, player.tackleDir.y * player.speed * 1.7);
+  return true;
+}
+
+function homePosition(team, role, index) {
+  const sign = team === 'red' ? 1 : -1;
+  if (role === 'GK') return { x: 0, y: sign * 28 };
+  if (role === 'DF') return { x: index === 1 ? -8 : 8, y: sign * 12 };
+  if (role === 'MF') return { x: 0, y: sign * 2 };
+  return { x: 0, y: -sign * 8 };
+}
+
 function steer(player, destination, dt, scale = 1) {
   desired.copy(destination).sub(player.pos);
   const distance = desired.length();
@@ -84,7 +104,8 @@ function findPassTarget(player, team, allPlayers, dir) {
     const ahead = (mate.pos.y - player.pos.y) * dir;
     const openness = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 9);
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
-    const score = ahead * 1.4 + openness * 0.9 + lane * 0.9 - distance * 0.12;
+    const callBonus = mate.calling ? 4 : 0;
+    const score = ahead * 1.4 + openness * 0.9 + lane * 0.9 + callBonus - distance * 0.12;
     if (score > bestScore) {
       bestScore = score;
       best = mate;
@@ -143,6 +164,20 @@ function planCarrier(player, team, allPlayers, ball) {
     return;
   }
 
+  const longRange = player.role === 'ST' ? 34 : player.role === 'MF' ? 28 : 17;
+  const shootChance = player.role === 'ST' ? 0.5 : player.role === 'MF' ? 0.35 : 0.12;
+  if (goalDistance >= 19 && goalDistance < longRange && player.kickCooldown <= 0) {
+    const aimX = clamp((Math.random() - 0.5) * 9, -4.5, 4.5);
+    const lane = laneScore(player.pos, { x: aimX, y: goalZ }, allPlayers, team);
+    if (lane > 2.5 && Math.random() < shootChance) {
+      const power = clamp(28 + goalDistance * 0.3, 29, 36);
+      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team);
+      player.kickCooldown = 1.1;
+      setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.95);
+      return;
+    }
+  }
+
   if (pressure < 4.2 && player.kickCooldown <= 0) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
@@ -169,10 +204,21 @@ function planCarrier(player, team, allPlayers, ball) {
 }
 
 function planSupport(player, team, allPlayers, carrier, dir) {
+  if (player.role === 'DF') {
+    const side = player.index === 1 ? -6 : 6;
+    const x = clamp(carrier.pos.x + side, -16, 16);
+    const z = clamp(carrier.pos.y - dir * 6, -FIELD.halfLength + 2, FIELD.halfLength - 2);
+    const spot = { x, y: z };
+    player.calling = dist(player.pos, carrier.pos) > 5 && nearestOpponentDistance(spot, allPlayers, team) > 3.5;
+    setIntent(player, 'support', x, z, 0.86);
+    return;
+  }
+
+  const runDepth = player.role === 'ST' ? 12 : player.role === 'MF' ? 8 : 6;
   const candidates = [
-    [carrier.pos.x - 7, carrier.pos.y + dir * 9],
-    [carrier.pos.x + 7, carrier.pos.y + dir * 9],
-    [carrier.pos.x, carrier.pos.y + dir * 12],
+    [carrier.pos.x - 7, carrier.pos.y + dir * runDepth],
+    [carrier.pos.x + 7, carrier.pos.y + dir * runDepth],
+    [carrier.pos.x, carrier.pos.y + dir * (runDepth + 3)],
     [carrier.pos.x - 11, carrier.pos.y + dir * 2],
     [carrier.pos.x + 11, carrier.pos.y + dir * 2],
   ];
@@ -196,12 +242,23 @@ function planSupport(player, team, allPlayers, carrier, dir) {
     }
   });
 
-  setIntent(player, 'support', clamp(best[0], -16, 16), clamp(best[1], -FIELD.halfLength + 2, FIELD.halfLength - 2), 0.92);
+  const bestX = clamp(best[0], -16, 16);
+  const bestZ = clamp(best[1], -FIELD.halfLength + 2, FIELD.halfLength - 2);
+  const spot = { x: bestX, y: bestZ };
+  const openness = nearestOpponentDistance(spot, allPlayers, team);
+  const carrierDistance = dist(carrier.pos, spot);
+  player.calling = openness > 4.5 && carrierDistance > 6 && carrierDistance < 24 && (bestZ - carrier.pos.y) * dir > 1;
+  setIntent(player, 'support', bestX, bestZ, 0.92);
 }
 
 function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarrier) {
   if (isChaser) {
     const distance = dist(player.pos, ball.pos);
+    if (opponentCarrier && dist(player.pos, opponentCarrier.pos) < 3.4 && player.tackleCooldown <= 0) {
+      startTackle(player, ball.pos.x + ball.vel.x * 0.15, ball.pos.y + ball.vel.y * 0.15);
+      setIntent(player, 'tackle', ball.pos.x, ball.pos.y, 1);
+      return;
+    }
     const lead = clamp(distance / (player.speed * 1.25), 0, 0.6);
     setIntent(player, 'chase', ball.pos.x + ball.vel.x * lead, ball.pos.y + ball.vel.y * lead, 1.18);
     return;
@@ -212,8 +269,8 @@ function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarr
     return;
   }
 
-  const baseX = (player.index - 1.5) * 6.5;
-  setIntent(player, 'shape', clamp(ball.pos.x * 0.3 + baseX, -16, 16), clamp(ball.pos.y * 0.35 + dir * 4, -24, 24), 0.88);
+  const home = homePosition(team, player.role, player.index);
+  setIntent(player, 'shape', clamp(home.x + ball.pos.x * 0.15, -16, 16), clamp(home.y + ball.pos.y * 0.1, -24, 24), 0.88);
 }
 
 function chooseChasers(teamPlayers, allPlayers, ball, team) {
@@ -239,6 +296,8 @@ function chooseChasers(teamPlayers, allPlayers, ball, team) {
 
 function planTeam(team, teamPlayers, allPlayers, ball) {
   if (teamPlayers.length === 0) return;
+
+  for (const player of teamPlayers) player.calling = false;
 
   const dir = dirOf(team);
   let carrier = null;
@@ -271,6 +330,11 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
 function executeIntent(player, ball, dt, team) {
   const intent = player.aiPlan;
   if (!intent) return;
+
+  if (player.tackleTimer > 0) {
+    player.vel.copy(player.tackleDir).multiplyScalar(player.speed * 1.55);
+    return;
+  }
 
   steer(player, intent.target, dt, intent.scale);
 

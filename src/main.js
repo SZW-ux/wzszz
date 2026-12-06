@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
-import { updateAI, kickBall, resetAI } from './ai.js';
+import { updateAI, kickBall, resetAI, startTackle } from './ai.js';
 
 const app = document.getElementById('app');
 const hud = document.getElementById('hud');
@@ -33,25 +33,25 @@ createWorld(scene);
 
 const players = [];
 const redFormation = [
-  [0, 8, false],
-  [-8, 2, false],
-  [8, 2, false],
-  [0, -6, false],
-  [0, 28, true],
+  [0, -8, false, 'ST'],
+  [-8, 12, false, 'DF'],
+  [8, 12, false, 'DF'],
+  [0, 2, false, 'MF'],
+  [0, 28, true, 'GK'],
 ];
 const blueFormation = [
-  [0, -8, false],
-  [-8, -2, false],
-  [8, -2, false],
-  [0, 6, false],
-  [0, -28, true],
+  [0, 8, false, 'ST'],
+  [-8, -12, false, 'DF'],
+  [8, -12, false, 'DF'],
+  [0, -2, false, 'MF'],
+  [0, -28, true, 'GK'],
 ];
 
-redFormation.forEach(([x, z, isGoalkeeper], index) => {
-  players.push(new Player({ team: 'red', isHuman: index === 0, index, isGoalkeeper, scene }));
+redFormation.forEach(([x, z, isGoalkeeper, role], index) => {
+  players.push(new Player({ team: 'red', isHuman: index === 0, index, isGoalkeeper, role, scene }));
 });
-blueFormation.forEach(([x, z, isGoalkeeper], index) => {
-  players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, scene }));
+blueFormation.forEach(([x, z, isGoalkeeper, role], index) => {
+  players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, scene }));
 });
 
 const human = players[0];
@@ -75,6 +75,11 @@ function resetMatch() {
   blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
   ball.reset();
   resetAI();
+  for (const player of players) {
+    player.tackleTimer = 0;
+    player.tackleCooldown = 0;
+    player.calling = false;
+  }
   restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
@@ -100,6 +105,11 @@ document.getElementById('start-button').addEventListener('click', resetMatch);
 document.getElementById('restart-button').addEventListener('click', resetMatch);
 
 function updateHuman(dt) {
+  if (human.tackleTimer > 0) {
+    human.vel.copy(human.tackleDir).multiplyScalar(human.speed * 1.55);
+    return;
+  }
+
   let mx = (input.isDown('KeyD') ? 1 : 0) - (input.isDown('KeyA') ? 1 : 0);
   let mz = (input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0);
   const length = Math.hypot(mx, mz);
@@ -113,11 +123,24 @@ function updateHuman(dt) {
   const desired = new THREE.Vector2(mx * speed, mz * speed);
   human.vel.lerp(desired, Math.min(1, dt * 12));
 
+  if (input.consume('KeyL') && human.tackleCooldown <= 0) {
+    const opponents = players.filter((player) => player.team === 'blue');
+    opponents.sort((a, b) => a.pos.distanceTo(human.pos) - b.pos.distanceTo(human.pos));
+    const target = opponents[0];
+    const targetX = target ? target.pos.x : ball.pos.x;
+    const targetZ = target ? target.pos.y : ball.pos.y;
+    if (startTackle(human, targetX, targetZ)) showToast('铲球！', 600);
+  }
+
   const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
   if (nearBall && human.kickCooldown <= 0) {
     if (input.consume('KeyJ')) {
       const mates = players.filter((player) => player.team === 'red' && player !== human);
-      mates.sort((a, b) => a.pos.distanceTo(human.pos) - b.pos.distanceTo(human.pos));
+      mates.sort((a, b) => {
+        const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
+        const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
+        return aScore - bScore;
+      });
       const mate = mates[0];
       kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red');
       human.kickCooldown = 0.4;
@@ -148,6 +171,18 @@ function handleBallContact() {
       ball.vy = Math.max(ball.vy, 1.2);
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
+    }
+  }
+}
+
+function handleTackles() {
+  for (const player of players) {
+    if (player.tackleTimer <= 0) continue;
+    if (player.pos.distanceTo(ball.pos) < 2) {
+      ball.lastTouchTeam = player.team;
+      ball.lastTouchPlayer = player;
+      ball.vel.set(player.tackleDir.x * 15, player.tackleDir.y * 15);
+      player.tackleTimer = 0;
     }
   }
 }
@@ -255,6 +290,7 @@ function animate() {
 
       ball.update(dt);
       handleBallContact();
+      handleTackles();
       checkBall();
     }
   }

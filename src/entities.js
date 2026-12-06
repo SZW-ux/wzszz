@@ -39,11 +39,12 @@ function buildPlayerMesh(team, isGoalkeeper) {
 }
 
 export class Player {
-  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, scene }) {
+  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, role = 'MF', scene }) {
     this.team = team;
     this.isHuman = isHuman;
     this.index = index;
     this.isGoalkeeper = isGoalkeeper;
+    this.role = role;
     this.pos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
     this.facing = new THREE.Vector2(0, team === 'red' ? -1 : 1);
@@ -52,6 +53,10 @@ export class Player {
     this.kickCooldown = 0;
     this.aiTimer = 0;
     this.aiTarget = new THREE.Vector2();
+    this.tackleTimer = 0;
+    this.tackleCooldown = 0;
+    this.tackleDir = new THREE.Vector2();
+    this.calling = false;
 
     const parts = buildPlayerMesh(team, isGoalkeeper);
     this.mesh = parts.group;
@@ -73,6 +78,19 @@ export class Player {
       this.mesh.add(this.marker);
     }
 
+    if (!isHuman) {
+      this.callMarker = new THREE.Group();
+      const callMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe8ff });
+      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), callMaterial);
+      stem.position.y = 0.35;
+      const dot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), callMaterial);
+      dot.position.y = 0.75;
+      this.callMarker.add(stem, dot);
+      this.callMarker.position.y = 3.9;
+      this.callMarker.visible = false;
+      this.mesh.add(this.callMarker);
+    }
+
     scene.add(this.mesh);
   }
 
@@ -84,11 +102,13 @@ export class Player {
 
   update(dt, time) {
     this.pos.addScaledVector(this.vel, dt);
-    this.mesh.position.set(this.pos.x, 0, this.pos.y);
+    const sliding = this.tackleTimer > 0;
+    this.mesh.position.set(this.pos.x, sliding ? -0.35 : 0, this.pos.y);
     if (this.vel.lengthSq() > 0.1) {
       this.facing.copy(this.vel).normalize();
     }
     this.mesh.rotation.y = Math.atan2(-this.facing.x, -this.facing.y);
+    this.mesh.rotation.z = sliding ? (this.tackleDir.x >= 0 ? 0.85 : -0.85) : 0;
 
     const swing = Math.min(this.vel.length() / this.speed, 1) * Math.sin(time * 13) * 0.5;
     this.leftLeg.rotation.x = swing;
@@ -101,7 +121,14 @@ export class Player {
       this.marker.rotation.y += dt * 2;
     }
 
+    if (this.callMarker) {
+      this.callMarker.visible = this.calling;
+      if (this.calling) this.callMarker.position.y = 3.9 + Math.sin(time * 8) * 0.12;
+    }
+
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
+    if (this.tackleTimer > 0) this.tackleTimer -= dt;
+    if (this.tackleCooldown > 0) this.tackleCooldown -= dt;
   }
 }
 
