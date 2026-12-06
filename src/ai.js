@@ -23,7 +23,7 @@ function steer(player, destination, dt, scale = 1) {
   player.vel.lerp(desired, Math.min(1, dt * 9));
 }
 
-export function kickBall(ball, fromX, fromZ, toX, toZ, power) {
+export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null) {
   const dx = toX - fromX;
   const dz = toZ - fromZ;
   const length = Math.hypot(dx, dz) || 1;
@@ -33,6 +33,10 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power) {
   ball.pos.y = fromZ + nz * 1.1;
   ball.vel.set(nx * power, nz * power);
   ball.vy = 2.5;
+  if (team) {
+    ball.lastTouchTeam = team;
+    ball.lastTouchPlayer = null;
+  }
 }
 
 function updateTeam(teamPlayers, allPlayers, ball, dt) {
@@ -76,7 +80,7 @@ function updateTeam(teamPlayers, allPlayers, ball, dt) {
         steer(player, target, dt, 0.85);
       }
       if (player.pos.distanceTo(ball.pos) < 1.9 && player.kickCooldown <= 0) {
-        kickBall(ball, player.pos.x, player.pos.y, ball.pos.x, dir * 12, 24);
+        kickBall(ball, player.pos.x, player.pos.y, ball.pos.x, dir * 12, 24, team);
         player.kickCooldown = 1;
       }
       continue;
@@ -86,7 +90,7 @@ function updateTeam(teamPlayers, allPlayers, ball, dt) {
       const goalZ = dir * FIELD.halfLength;
       const goalDistance = Math.abs(player.pos.y - goalZ);
       if (goalDistance < 20 && player.kickCooldown <= 0) {
-        kickBall(ball, player.pos.x, player.pos.y, clamp(player.pos.x * 0.25, -4.5, 4.5), goalZ, 31);
+        kickBall(ball, player.pos.x, player.pos.y, clamp(player.pos.x * 0.25, -4.5, 4.5), goalZ, 31, team);
         player.kickCooldown = 1.1;
       } else {
         target.set(clamp(player.pos.x * 0.7, -14, 14), goalZ);

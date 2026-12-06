@@ -61,6 +61,7 @@ const input = createInput();
 let state = 'ready';
 let elapsed = 0;
 let toastTimer = 0;
+let restartState = null;
 const clock = new THREE.Clock();
 
 function showToast(text, duration = 1400) {
@@ -73,6 +74,7 @@ function resetMatch() {
   redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
   blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
   ball.reset();
+  restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
   resultScreen.classList.add('hidden');
@@ -116,12 +118,12 @@ function updateHuman(dt) {
       const mates = players.filter((player) => player.team === 'red' && player !== human);
       mates.sort((a, b) => a.pos.distanceTo(human.pos) - b.pos.distanceTo(human.pos));
       const mate = mates[0];
-      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19);
+      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red');
       human.kickCooldown = 0.4;
       showToast('传球！', 700);
     }
     if (input.consume('KeyK') || input.consume('Space')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32);
+      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32, 'red');
       human.kickCooldown = 0.7;
       showToast('射门！', 700);
     }
@@ -143,23 +145,89 @@ function handleBallContact() {
       ball.vel.set(nx * push + player.vel.x * 0.35, nz * push + player.vel.y * 0.35);
       if (ball.vel.length() > 36) ball.vel.setLength(36);
       ball.vy = Math.max(ball.vy, 1.2);
+      ball.lastTouchTeam = player.team;
+      ball.lastTouchPlayer = player;
     }
   }
 }
 
+function beginRestart(type, team, x, z) {
+  let candidates = players.filter((player) => player.team === team);
+  if (type === 'goalkick') {
+    candidates = candidates.filter((player) => player.isGoalkeeper);
+  } else {
+    candidates = candidates.filter((player) => !player.isGoalkeeper);
+    candidates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
+  }
+  const taker = candidates[0];
+
+  ball.pos.set(x, z);
+  ball.vel.set(0, 0);
+  ball.y = 0.5;
+  ball.vy = 0;
+  ball.lastTouchTeam = team;
+  ball.lastTouchPlayer = taker || null;
+  ball.mesh.position.set(x, ball.y, z);
+
+  if (taker) {
+    taker.setPosition(x, z);
+    taker.vel.set(0, 0);
+  }
+
+  restartState = { type, team, taker, timer: 1.1 };
+  const label = type === 'throwin' ? '手抛球' : type === 'corner' ? '角球' : '球门球';
+  showToast(`${label} · ${team === 'red' ? '红队' : '蓝队'}`, 1500);
+}
+
+function completeRestart() {
+  const { type, team, taker } = restartState;
+  restartState = null;
+  if (!taker) return;
+
+  const zSign = Math.sign(ball.pos.y) || (team === 'red' ? -1 : 1);
+
+  if (type === 'throwin') {
+    const mates = players.filter((player) => player.team === team && player !== taker);
+    mates.sort((a, b) => a.pos.distanceTo(taker.pos) - b.pos.distanceTo(taker.pos));
+    const mate = mates[0];
+    const targetX = mate ? mate.pos.x : -Math.sign(ball.pos.x) * 10;
+    const targetZ = mate ? mate.pos.y : ball.pos.y;
+    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 17, team);
+  } else if (type === 'corner') {
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 12, 23, team);
+  } else {
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 25, team);
+  }
+}
+
 function checkBall() {
-  const inGoalMouth = Math.abs(ball.pos.x) < FIELD.goalHalfWidth;
-  if (inGoalMouth && ball.pos.y < -FIELD.halfLength - 0.6) {
-    endMatch('red');
+  const absX = Math.abs(ball.pos.x);
+  const absZ = Math.abs(ball.pos.y);
+  const inGoalMouth = absX < FIELD.goalHalfWidth;
+
+  if (absZ > FIELD.halfLength + 0.6) {
+    const zSign = Math.sign(ball.pos.y);
+    if (inGoalMouth) {
+      endMatch(zSign === 1 ? 'blue' : 'red');
+      return;
+    }
+
+    const defending = zSign === 1 ? 'red' : 'blue';
+    const attacking = defending === 'red' ? 'blue' : 'red';
+    if (ball.lastTouchTeam === defending) {
+      const cornerX = ball.pos.x >= 0 ? FIELD.halfWidth - 1.6 : -(FIELD.halfWidth - 1.6);
+      beginRestart('corner', attacking, cornerX, zSign * (FIELD.halfLength - 1.6));
+    } else {
+      beginRestart('goalkick', defending, 0, zSign * (FIELD.halfLength - 6));
+    }
     return;
   }
-  if (inGoalMouth && ball.pos.y > FIELD.halfLength + 0.6) {
-    endMatch('blue');
-    return;
-  }
-  if (Math.abs(ball.pos.x) > FIELD.halfWidth + 1 || Math.abs(ball.pos.y) > FIELD.halfLength + 1) {
-    ball.reset();
-    showToast('出界 · 球回中点', 1100);
+
+  if (absX > FIELD.halfWidth + 0.5) {
+    const team = ball.lastTouchTeam === 'red' ? 'blue' : 'red';
+    const side = Math.sign(ball.pos.x) || 1;
+    const z = THREE.MathUtils.clamp(ball.pos.y, -FIELD.halfLength + 2, FIELD.halfLength - 2);
+    beginRestart('throwin', team, side * (FIELD.halfWidth - 0.9), z);
   }
 }
 
@@ -169,24 +237,30 @@ function animate() {
   elapsed += dt;
 
   if (state === 'playing') {
-    updateHuman(dt);
-    updateAI(players, ball, dt);
+    if (restartState) {
+      restartState.timer -= dt;
+      for (const player of players) player.vel.set(0, 0);
+      if (restartState.timer <= 0) completeRestart();
+    } else {
+      updateHuman(dt);
+      updateAI(players, ball, dt);
 
-    for (const player of players) {
-      player.update(dt, elapsed);
-      player.pos.x = THREE.MathUtils.clamp(player.pos.x, -FIELD.halfWidth + 1, FIELD.halfWidth - 1);
-      player.pos.y = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + 1, FIELD.halfLength - 1);
-      if (player.vel.length() > player.speed * 1.35) player.vel.setLength(player.speed * 1.35);
+      for (const player of players) {
+        player.update(dt, elapsed);
+        player.pos.x = THREE.MathUtils.clamp(player.pos.x, -FIELD.halfWidth + 1, FIELD.halfWidth - 1);
+        player.pos.y = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + 1, FIELD.halfLength - 1);
+        if (player.vel.length() > player.speed * 1.35) player.vel.setLength(player.speed * 1.35);
+      }
+
+      ball.update(dt);
+      handleBallContact();
+      checkBall();
     }
+  }
 
-    ball.update(dt);
-    handleBallContact();
-    checkBall();
-
-    if (toastTimer > 0) {
-      toastTimer -= dt * 1000;
-      if (toastTimer <= 0) toastEl.classList.add('hidden');
-    }
+  if (toastTimer > 0) {
+    toastTimer -= dt * 1000;
+    if (toastTimer <= 0) toastEl.classList.add('hidden');
   }
 
   input.endFrame();

@@ -59,6 +59,20 @@ export class Player {
     this.rightLeg = parts.rightLeg;
     this.leftArm = parts.leftArm;
     this.rightArm = parts.rightArm;
+
+    if (isHuman) {
+      this.marker = new THREE.Group();
+      const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffd83d });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.14, 4, 12), markerMaterial);
+      ring.rotation.x = Math.PI / 2;
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.8, 4), markerMaterial);
+      arrow.rotation.x = Math.PI;
+      arrow.position.y = 0.75;
+      this.marker.add(ring, arrow);
+      this.marker.position.y = 4.3;
+      this.mesh.add(this.marker);
+    }
+
     scene.add(this.mesh);
   }
 
@@ -82,6 +96,11 @@ export class Player {
     this.leftArm.rotation.x = -swing * 0.8;
     this.rightArm.rotation.x = swing * 0.8;
 
+    if (this.marker) {
+      this.marker.position.y = 4.3 + Math.sin(time * 5) * 0.15;
+      this.marker.rotation.y += dt * 2;
+    }
+
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
   }
 }
@@ -93,6 +112,8 @@ export class Ball {
     this.y = 0.5;
     this.vy = 0;
     this.radius = 0.5;
+    this.lastTouchTeam = null;
+    this.lastTouchPlayer = null;
 
     this.mesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.9, 0.9, 0.9),
@@ -107,6 +128,8 @@ export class Ball {
     this.vel.set(0, 0);
     this.y = 0.5;
     this.vy = 0;
+    this.lastTouchTeam = null;
+    this.lastTouchPlayer = null;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
