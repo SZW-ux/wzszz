@@ -636,7 +636,9 @@ function handleBallContact() {
     const dx = cx - px;
     const dz = cz - pz;
     const distance = Math.hypot(dx, dz);
-    const minDistance = player.radius + ball.radius;
+    // 门将多一截手臂的覆盖：飞扑时伸得更远，站桩时也能用身体挡
+    const armReach = player.isGoalkeeper ? (player.diveTimer > 0 ? 0.45 : 0.15) : 0;
+    const minDistance = player.radius + ball.radius + armReach;
     if (distance < minDistance && distance > 0.001) {
       // 刚停下来的球先贴在脚下，不要马上又被身体撞开
       if (player.trapHoldTimer > 0) continue;

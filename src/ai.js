@@ -191,10 +191,21 @@ function findPassTarget(player, team, allPlayers, dir) {
   return best;
 }
 
-function planGoalkeeper(player, team, allPlayers, ball, carrier) {
+function planGoalkeeper(player, team, allPlayers, ball) {
   if (player.pendingKick) return;
   const dir = dirOf(team);
+  // 谁贴着球：用来判断对方是不是已经带球到跟前
+  let carrier = null;
+  let carrierGap = 2.4;
+  for (const candidate of allPlayers) {
+    const gap = dist(candidate.pos, ball.pos);
+    if (gap < carrierGap) {
+      carrierGap = gap;
+      carrier = candidate;
+    }
+  }
   const ownGoalZ = -dir * (FIELD.halfLength - 2.2);
+  const mouthX = FIELD.goalHalfWidth;
   const ballToGoal = Math.abs(ball.pos.y - ownGoalZ);
   const distanceToBall = dist(player.pos, ball.pos);
 
@@ -206,11 +217,35 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
     }
     const mate = findPassTarget(player, team, allPlayers, dir);
     const mateDistance = mate ? dist(player.pos, mate.pos) : Infinity;
-    // 近处有队友就手抛球找脚下，没有就把球大脚踢向前场
-    const shortThrow = !!mate && mateDistance < 22;
-    const targetX = shortThrow ? mate.pos.x + mate.vel.x * 0.35 : clamp(player.pos.x * 0.25, -8, 8);
-    const targetZ = shortThrow ? mate.pos.y + mate.vel.y * 0.35 : dir * 20;
-    const power = shortThrow ? clamp(16 + mateDistance * 1.5, 22, 42) : 56;
+    const mateLane = mate ? laneScore(player.pos, mate.pos, allPlayers, team) : 0;
+    const mateOpen = mate ? nearestOpponentDistance(mate.pos, allPlayers, team) : 0;
+    // 队友被盯死、传球线被挡住就不硬塞，直接大脚踢上去
+    const shortThrow = !!mate && mateDistance < 24 && mateLane > 2.2 && mateOpen > 3.2;
+    let targetX;
+    let targetZ;
+    if (shortThrow) {
+      targetX = mate.pos.x + mate.vel.x * 0.35;
+      targetZ = mate.pos.y + mate.vel.y * 0.35;
+    } else {
+      // 大脚找最靠前、身边最空的队友；一个都不空就踢向中场空当
+      let best = null;
+      let bestScore = -Infinity;
+      for (const option of allPlayers) {
+        if (option.team !== team || option === player) continue;
+        const openness = Math.min(nearestOpponentDistance(option.pos, allPlayers, team), 10);
+        const ahead = (option.pos.y - player.pos.y) * dir;
+        const score = ahead * 0.7 + openness * 0.8;
+        if (score > bestScore) {
+          bestScore = score;
+          best = option;
+        }
+      }
+      targetX = best ? best.pos.x + best.vel.x * 0.5 : clamp(player.pos.x * 0.25, -8, 8);
+      targetZ = best ? best.pos.y + best.vel.y * 0.5 : dir * 19;
+    }
+    const power = shortThrow
+      ? clamp(16 + mateDistance * 1.5, 22, 42)
+      : clamp(36 + Math.abs(targetZ - player.pos.y) * 0.9, 46, 64);
     const loft = shortThrow ? 0.34 : 0.72;
     const type = shortThrow ? 'throw' : 'shoot';
     // 球先留在手里完成蓄力动作，pendingKick 到点才真正出手
@@ -222,45 +257,102 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
     return;
   }
 
-  // 射门飞来：预判到球门线的落点，横向飞扑
-  const incoming = Math.abs(ball.vel.y) > 6 && Math.sign(ball.vel.y) === Math.sign(ownGoalZ - ball.pos.y);
-  if (incoming && ballToGoal < 18 && player.anim.timer <= 0 && player.diveCooldown <= 0) {
-    const timeToLine = Math.abs((ownGoalZ - ball.pos.y) / (ball.vel.y || 0.001));
-    const predictedX = ball.pos.x + ball.vel.x * Math.min(timeToLine, 1.2);
-    const offset = predictedX - player.pos.x;
-    if (Math.abs(offset) > 0.8) {
-      const side = Math.sign(offset);
-      player.diveDir.set(side, 0);
-      player.diveSpeed = clamp(Math.abs(offset) / 0.42, player.speed * 0.7, player.speed * 1.2);
-      player.diveTimer = 0.42;
-      player.diveCooldown = 1.2;
-      player.playAnimation('dive', 0.58, side);
-      setIntent(player, 'dive', predictedX, player.pos.y, 1);
+  // 射门预判：球到门线的用时、落点与高度
+  const closing = -ball.vel.y * dir; // > 0 表示正朝本方球门滚
+  const timeToLine = closing > 0.5 ? Math.min(ballToGoal / closing, 1.6) : Infinity;
+  const aimX = ball.pos.x + ball.vel.x * timeToLine;
+  const aimY = ball.y + ball.vy * timeToLine - 10 * timeToLine * timeToLine;
+  const onTarget = Math.abs(aimX) < mouthX - 0.1 && aimY > 0.15 && aimY < FIELD.goalHeight + 0.2;
+
+  // 射门来了：算好提前量再蹬地，斜着扑向落点，而不是只横着滑
+  if (
+    onTarget &&
+    closing > 11 &&
+    timeToLine < 1.05 &&
+    ballToGoal < 22 &&
+    Math.abs(aimX) < mouthX + 0.6 &&
+    player.diveCooldown <= 0 &&
+    player.anim.timer <= 0
+  ) {
+    const tx = clamp(aimX, -mouthX - 0.4, mouthX + 0.4);
+    const tz = ownGoalZ + dir * 0.6;
+    const dx = tx - player.pos.x;
+    const dz = tz - player.pos.y;
+    const need = Math.hypot(dx, dz);
+    if (need > 0.9) {
+      // 球到门线的时间就是扑救时间，远角够不到也得扑出去封角度
+      const diveTime = clamp(timeToLine, 0.2, 0.5);
+      player.diveDir.set(dx / need, dz / need);
+      player.diveSpeed = clamp(need / diveTime, player.speed * 0.85, player.speed * 1.6);
+      player.diveTimer = diveTime;
+      player.diveCooldown = 1.15;
+      player.playAnimation('dive', Math.max(0.4, diveTime + 0.1), Math.sign(dx) || 1);
+      setIntent(player, 'dive', tx, tz, 1);
+      return;
+    }
+    // 正对来球：不飞身，站住用身体挡
+    player.playAnimation('save', 0.34, Math.sign(ball.vel.x) || 1);
+  }
+
+  // 高空球：算好落点，敢出小禁区摘传中，够不到就退回门线
+  if (ball.y > 1.6) {
+    const gravity = 20;
+    const fall =
+      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - 0.5)))) / gravity;
+    const landX = ball.pos.x + ball.vel.x * fall * 0.85;
+    const landZ = ball.pos.y + ball.vel.y * fall * 0.85;
+    const inBox = Math.abs(landZ - ownGoalZ) < 8.5 && Math.abs(landX) < mouthX + 5;
+    if (inBox && fall < 2.2 && player.anim.timer <= 0) {
+      setIntent(player, 'claim', landX, landZ, 1);
       return;
     }
   }
 
+  // 出击：算自己和对方谁先碰到球，能先到才敢出去（门卫式扫荡）
+  const opponentCarrying = !!carrier && carrier.team !== team && dist(carrier.pos, ball.pos) < 2.4;
   let closestTeammate = Infinity;
   for (const mate of allPlayers) {
     if (mate.team === team && mate !== player) closestTeammate = Math.min(closestTeammate, dist(mate.pos, ball.pos));
   }
-
-  if (ballToGoal < 8 && distanceToBall < closestTeammate - 1 && player.kickCooldown <= 0) {
-    // 出击扑脚下球：低身下扑，靠近后由触球逻辑抱住
-    if (distanceToBall < 4.5 && ball.y < 1.4 && player.anim.timer <= 0) {
+  let closestOpponent = Infinity;
+  for (const foe of allPlayers) {
+    if (foe.team === team) continue;
+    closestOpponent = Math.min(closestOpponent, dist(foe.pos, ball.pos) / Math.max(foe.speed, 1));
+  }
+  const keeperEta = distanceToBall / Math.max(player.speed * 1.15, 1);
+  // 只在禁区里扫荡，别为了一个死球跑到大禁区外把空门让出来
+  const inPenaltyBox = Math.abs(ball.pos.x) < FIELD.halfWidth * 0.55 && ballToGoal < 7;
+  const sweep =
+    !opponentCarrying &&
+    inPenaltyBox &&
+    ball.y < 1.6 &&
+    keeperEta < 0.85 &&
+    keeperEta < closestOpponent + 0.1 &&
+    distanceToBall < closestTeammate + 1;
+  // 单刀才出击：球门前 6.5 米内、自己比任何队友都更接近球，否则站住守门
+  const oneOnOne =
+    opponentCarrying &&
+    ballToGoal < 6.5 &&
+    distanceToBall < 3.4 &&
+    closestTeammate > distanceToBall + 1.5;
+  if ((sweep || oneOnOne) && ball.y < 2.2 && player.kickCooldown <= 0) {
+    // 低身下扑：快贴到球时才做动作，免得在门前反复扑空气
+    if (distanceToBall < 2.4 && ball.y < 1.4 && player.anim.timer <= 0) {
       player.playAnimation('smother', 0.45, Math.sign(ball.pos.x - player.pos.x) || 1);
     }
     const lead = clamp(distanceToBall / (player.speed * 1.3), 0, 0.4);
-    setIntent(player, 'rush', ball.pos.x + ball.vel.x * lead, ball.pos.y + ball.vel.y * lead, 0.9);
+    setIntent(player, 'rush', ball.pos.x + ball.vel.x * lead, ball.pos.y + ball.vel.y * lead, 0.95);
     return;
   }
 
-  // 已经在门线上且来不及飞扑时，做快速侧身扑救动作
-  if (ballToGoal < 12 && incoming && player.anim.timer <= 0) {
-    player.playAnimation('save', 0.42, Math.sign(ball.pos.x - player.pos.x) || 1);
-  }
-
-  setIntent(player, 'guard', clamp(ball.pos.x * 0.6, -FIELD.goalHalfWidth + 1, FIELD.goalHalfWidth - 1), ownGoalZ, 0.7);
+  // 守位：站在球与球门中心的连线上，球越近越往外压，把射门角度封死
+  const offsetX = ball.pos.x;
+  const offsetZ = ball.pos.y - ownGoalZ;
+  const span = Math.max(Math.hypot(offsetX, offsetZ), 0.001);
+  const standOff = clamp(1.1 + 13 / Math.max(span, 4), 1.3, 3.4);
+  const guardX = clamp((offsetX / span) * standOff, -mouthX - 0.8, mouthX + 0.8);
+  const guardZ = ownGoalZ + (offsetZ / span) * standOff;
+  setIntent(player, 'guard', guardX, guardZ, 0.85);
 }
 
 function planCarrier(player, team, allPlayers, ball) {
@@ -272,10 +364,11 @@ function planCarrier(player, team, allPlayers, ball) {
   const opponentKeeper = allPlayers.find((candidate) => candidate.team === other(team) && candidate.isGoalkeeper);
 
   if (goalDistance < 16.5 && player.kickCooldown <= 0 && player.holdTimer <= 0) {
+    // 往门将的反方向打，落点尽量贴柱：门将扑得到 3 米内，死角才进得去
     const aimX = opponentKeeper
-      ? clamp(-Math.sign(opponentKeeper.pos.x || 1) * 3.8, -5, 5)
-      : clamp(player.pos.x * 0.2, -4.5, 4.5);
-    const power = clamp(46 + goalDistance * 1.5, 48, 78);
+      ? clamp(-Math.sign(opponentKeeper.pos.x || 1) * (3.9 + Math.random() * 1.5), -5.4, 5.4)
+      : clamp(player.pos.x * 0.2, -5, 5);
+    const power = clamp(52 + goalDistance * 1.5, 54, 80);
     aiKick(ball, player, aimX, goalZ, power, team, 'shoot');
     player.kickCooldown = 1.1;
     setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.8);
@@ -481,7 +574,8 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
   let nearest = Infinity;
   for (const player of allPlayers) {
     const distance = dist(player.pos, ball.pos);
-    if (distance < 2 && ball.vel.length() < 18 && distance < nearest) {
+    // 判定圈要给带球留余量：球在脚前 1.45 米，一加速就会短暂漂出圈外
+    if (distance < 2.6 && ball.vel.length() < 18 && distance < nearest) {
       carrier = player;
       nearest = distance;
     }
@@ -490,18 +584,22 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
   const teamCarrier = carrier && carrier.team === team ? carrier : null;
   const opponentCarrier = carrier && carrier.team !== team ? carrier : null;
 
-  // 刚拿到球先护球观察一下，不立刻出球，让进攻节奏慢下来
-  if (teamCarrier && teamCarrier !== lastCarrier[team]) {
-    teamCarrier.holdTimer = 0.55 + Math.random() * 0.65;
+  // 刚拿到球先护球观察一下，不立刻出球，让进攻节奏慢下来。
+  // 注意：只有真的换人了才重新计时。球短暂漂出判定圈时不能清空 lastCarrier，
+  // 否则 holdTimer 会被反复重置，前锋永远等不到「护球结束」而不射门。
+  if (teamCarrier) {
+    if (teamCarrier !== lastCarrier[team]) {
+      teamCarrier.holdTimer = 0.55 + Math.random() * 0.65;
+      lastCarrier[team] = teamCarrier;
+    }
   }
-  lastCarrier[team] = teamCarrier;
 
   const chasers = teamCarrier ? new Set() : chooseChasers(teamPlayers, allPlayers, ball, team);
 
   for (const player of teamPlayers) {
-    if (player.isGoalkeeper) {
-      planGoalkeeper(player, team, allPlayers, ball, carrier);
-    } else if (teamCarrier === player) {
+    // 门将每帧单独决策，不跟着 0.3 秒的队形节奏走，否则射门来了还在发呆
+    if (player.isGoalkeeper) continue;
+    if (teamCarrier === player) {
       planCarrier(player, team, allPlayers, ball);
     } else if (teamCarrier) {
       planSupport(player, team, allPlayers, teamCarrier, dir);
@@ -615,6 +713,11 @@ export function updateAI(players, ball, dt) {
       planTeam(team, squad, players, planningBall);
       planTimers[team] = 0.3;
     }
+  }
+
+  // 门将单独每帧决策：射门、传中都可能在一瞬间到门前
+  for (const player of players) {
+    if (player.isGoalkeeper && !player.isHuman) planGoalkeeper(player, player.team, players, ball);
   }
 
   for (const player of players) {
