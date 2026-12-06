@@ -20,21 +20,25 @@ function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, player = null, type = 'pass') {
+export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, player = null, type = 'pass', loft = 0) {
   const dx = toX - fromX;
   const dz = toZ - fromZ;
   const length = Math.hypot(dx, dz) || 1;
   const nx = dx / length;
   const nz = dz / length;
+  const groundSpeed = power * (1 - loft * 0.16);
   ball.pos.x = fromX + nx * 1.1;
   ball.pos.y = fromZ + nz * 1.1;
-  ball.vel.set(nx * power, nz * power);
-  ball.vy = 2.5;
+  ball.vel.set(nx * groundSpeed, nz * groundSpeed);
+  ball.vy = 2.5 + loft * 10;
   if (team) {
     ball.lastTouchTeam = team;
     ball.lastTouchPlayer = null;
   }
-  if (player) player.playAnimation(type, type === 'shoot' ? 0.6 : 0.3);
+  if (player) {
+    const duration = type === 'shoot' ? 0.6 : loft > 0.3 ? 0.36 : 0.3;
+    player.playAnimation(type, duration);
+  }
 }
 
 export function startTackle(player, targetX, targetZ) {
@@ -177,7 +181,9 @@ function planCarrier(player, team, allPlayers, ball) {
     const lane = laneScore(player.pos, { x: aimX, y: goalZ }, allPlayers, team);
     if (lane > 2.5 && Math.random() < shootChance) {
       const power = clamp(28 + goalDistance * 0.3, 29, 36);
-      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot');
+      // 门将站位靠边时改用挑射，越过门将
+      const lofted = opponentKeeper && Math.abs(opponentKeeper.pos.x) > 3.5 && Math.random() < 0.4;
+      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot', lofted ? 0.55 : 0);
       player.kickCooldown = 1.1;
       setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.95);
       return;
@@ -191,6 +197,32 @@ function planCarrier(player, team, allPlayers, ball) {
     if (callDistance > 4 && callDistance < 28 && callLane > 1.5) {
       kickBall(ball, player.pos.x, player.pos.y, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(13 + callDistance * 0.5, 15, 27), team, player, 'pass');
       player.kickCooldown = 0.6;
+      setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.85);
+      return;
+    }
+  }
+
+  // 被紧逼时偶尔挑高球解围/找前锋，越过第一道防线
+  if (pressure < 3.6 && player.kickCooldown <= 0 && Math.random() < 0.45) {
+    const targets = allPlayers.filter((candidate) => candidate.team === team && candidate !== player);
+    targets.sort((a, b) => (b.pos.y - a.pos.y) * dir);
+    const target = targets[0];
+    if (target) {
+      const distance = dist(player.pos, target.pos);
+      const loftPower = clamp(16 + distance * 0.45, 18, 30);
+      kickBall(
+        ball,
+        player.pos.x,
+        player.pos.y,
+        target.pos.x + target.vel.x * 0.6,
+        target.pos.y + target.vel.y * 0.6,
+        loftPower,
+        team,
+        player,
+        'pass',
+        0.85
+      );
+      player.kickCooldown = 0.8;
       setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.85);
       return;
     }
@@ -345,7 +377,7 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
   }
 }
 
-function executeIntent(player, ball, dt, team) {
+function executeIntent(player, ball, dt, team, aerial = false) {
   const intent = player.aiPlan;
   if (!intent) return;
 
@@ -356,7 +388,7 @@ function executeIntent(player, ball, dt, team) {
 
   steer(player, intent.target, dt, intent.scale);
 
-  if (intent.type === 'dribble' && dist(player.pos, ball.pos) < 2.2 && player.vel.lengthSq() > 0.5) {
+  if (!aerial && intent.type === 'dribble' && dist(player.pos, ball.pos) < 2.2 && player.vel.lengthSq() > 0.5) {
     player.dribbling = true;
     const speed = player.vel.length();
     const fx = player.vel.x / speed;
@@ -396,17 +428,37 @@ export function resetAI() {
 }
 
 export function updateAI(players, ball, dt) {
+  // 高空球时按预计落点跑位，而不是追着当前的影子跑
+  const aerial = ball.y > 1.5;
+  let planningBall = ball;
+  if (aerial) {
+    const gravity = 20;
+    const fallTime =
+      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - 0.5)))) / gravity;
+    planningBall = {
+      pos: new THREE.Vector2(
+        ball.pos.x + ball.vel.x * fallTime * 0.85,
+        ball.pos.y + ball.vel.y * fallTime * 0.85
+      ),
+      vel: ball.vel,
+      y: 0.5,
+      vy: 0,
+      lastTouchTeam: ball.lastTouchTeam,
+      lastTouchPlayer: ball.lastTouchPlayer,
+    };
+  }
+
   for (const team of ['red', 'blue']) {
     planTimers[team] -= dt;
     if (planTimers[team] <= 0) {
       const squad = players.filter((player) => player.team === team && !player.isHuman);
-      planTeam(team, squad, players, ball);
+      planTeam(team, squad, players, planningBall);
       planTimers[team] = 0.15;
     }
   }
 
   for (const player of players) {
-    if (!player.isHuman) executeIntent(player, ball, dt, player.team);
+    if (!player.isHuman) executeIntent(player, ball, dt, player.team, aerial);
   }
 
   separate(players);

@@ -226,6 +226,16 @@ export class Player {
         leftArm = blend(1, 0, t);
         rightArm = blend(-1.1, 0, t);
       }
+    } else if (active === 'header') {
+      // 头球：起跳、张臂、身体后仰顶球
+      bodyY = 0.9 * pulse;
+      bodyRoll = this.anim.side * 0.16 * pulse;
+      leftArm = -1.1 * pulse;
+      rightArm = 1.1 * pulse;
+      leftArmRoll = -0.35 * pulse;
+      rightArmRoll = 0.35 * pulse;
+      leftLeg = -0.35 * pulse;
+      rightLeg = 0.35 * pulse;
     } else if (active === 'save') {
       bodyRoll = this.anim.side * 1.25 * pulse;
       bodyY = -0.5 * pulse;
@@ -310,6 +320,15 @@ export class Ball {
     );
     this.mesh.position.set(0, this.y, 0);
     scene.add(this.mesh);
+
+    // 高空球地面投影，方便判断球的落点
+    this.shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.55, 12),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false })
+    );
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow.position.set(0, 0.02, 0);
+    scene.add(this.shadow);
   }
 
   reset() {
@@ -337,5 +356,10 @@ export class Ball {
     this.mesh.position.set(this.pos.x, this.y, this.pos.y);
     this.mesh.rotation.x += this.vel.y * dt * 0.9;
     this.mesh.rotation.z -= this.vel.x * dt * 0.9;
+
+    const height = Math.max(0, this.y - 0.5);
+    this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
+    this.shadow.scale.setScalar(1 + height * 0.14);
+    this.shadow.material.opacity = Math.max(0.08, 0.28 - height * 0.05);
   }
 }

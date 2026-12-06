@@ -86,7 +86,7 @@ function setControlled(player) {
 function autoSelectCarrier() {
   const owner = ball.lastTouchPlayer;
   if (!owner || owner.team !== 'red' || owner.isGoalkeeper || owner === human) return;
-  if (owner.pos.distanceTo(ball.pos) < 2.4 && ball.vel.length() < 22) {
+  if (ball.y < 1.6 && owner.pos.distanceTo(ball.pos) < 2.4 && ball.vel.length() < 22) {
     setControlled(owner);
   }
 }
@@ -170,8 +170,9 @@ function updateHuman(dt) {
   }
 
   const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
+  const groundBall = ball.y < 1.6;
   // 带球：把球稳稳护在脚前，随移动方向滚动
-  if (nearBall && human.kickCooldown <= 0 && human.tackleTimer <= 0 && ball.y < 1.2 && ball.vel.length() < 20) {
+  if (nearBall && groundBall && human.kickCooldown <= 0 && human.tackleTimer <= 0 && ball.vel.length() < 20) {
     const speed = human.vel.length();
     if (speed > 1) {
       ball.pos.x = human.pos.x + (human.vel.x / speed) * 1.35;
@@ -184,7 +185,7 @@ function updateHuman(dt) {
       human.dribbling = true;
     }
   }
-  if (nearBall) human.dribbling = true;
+  if (nearBall && groundBall) human.dribbling = true;
   if (!nearBall && input.consume('KeyJ')) {
     humanCallTimer = 1.4;
     human.calling = true;
@@ -194,28 +195,44 @@ function updateHuman(dt) {
     humanCallTimer = 0;
     human.calling = false;
   }
-  if (nearBall && human.kickCooldown <= 0) {
+  if (nearBall && groundBall && human.kickCooldown <= 0) {
+    const mates = players.filter((player) => player.team === 'red' && player !== human);
+    mates.sort((a, b) => {
+      const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
+      const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
+      return aScore - bScore;
+    });
     if (input.consume('KeyJ')) {
-      const mates = players.filter((player) => player.team === 'red' && player !== human);
-      mates.sort((a, b) => {
-        const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
-        const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
-        return aScore - bScore;
-      });
       const mate = mates[0];
       kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red', human, 'pass');
       human.kickCooldown = 0.4;
       showToast('传球！', 700);
+    }
+    if (input.consume('KeyU')) {
+      // 高空挑传：优先找更靠前的队友，越过对方防线
+      const forward = [...mates].sort((a, b) => a.pos.y - b.pos.y)[0];
+      const targetX = forward ? forward.pos.x + forward.vel.x * 0.6 : THREE.MathUtils.clamp(human.pos.x * 0.3, -10, 10);
+      const targetZ = forward ? forward.pos.y + forward.vel.y * 0.6 : -FIELD.halfLength * 0.6;
+      const distance = Math.hypot(targetX - human.pos.x, targetZ - human.pos.y);
+      kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, THREE.MathUtils.clamp(17 + distance * 0.45, 19, 31), 'red', human, 'pass', 0.9);
+      human.kickCooldown = 0.6;
+      showToast('高空挑传！', 900);
     }
     if (input.consume('KeyK') || input.consume('Space')) {
       kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32, 'red', human, 'shoot');
       human.kickCooldown = 0.7;
       showToast('射门！', 700);
     }
+    if (input.consume('KeyI')) {
+      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 29, 'red', human, 'shoot', 0.7);
+      human.kickCooldown = 0.8;
+      showToast('挑射！', 900);
+    }
   }
 }
 
 function handleBallContact() {
+  if (ball.y > 1.6) return;
   for (const player of players) {
     const dx = ball.pos.x - player.pos.x;
     const dz = ball.pos.y - player.pos.y;
@@ -239,7 +256,64 @@ function handleBallContact() {
   }
 }
 
+function handleAerialBall() {
+  if (ball.y <= 1.6 || ball.y > 4.6) return;
+  let best = null;
+  let bestDistance = Infinity;
+  for (const player of players) {
+    const distance = player.pos.distanceTo(ball.pos);
+    const reach = player.isGoalkeeper ? 2.6 : 2.0;
+    if (distance < reach && distance < bestDistance) {
+      bestDistance = distance;
+      best = player;
+    }
+  }
+  if (!best || best.anim.timer > 0 || best.kickCooldown > 0) return;
+
+  if (best.isGoalkeeper) {
+    // 门将跳起摘下高球，随即分给最近的队友
+    const mates = players.filter((player) => player.team === best.team && player !== best);
+    mates.sort((a, b) => a.pos.distanceTo(best.pos) - b.pos.distanceTo(best.pos));
+    const mate = mates[0];
+    best.playAnimation('save', 0.5, Math.sign(ball.pos.x - best.pos.x) || 1);
+    ball.pos.copy(best.pos);
+    ball.y = 0.5;
+    ball.vy = 0;
+    if (mate) {
+      const dx = mate.pos.x - best.pos.x;
+      const dz = mate.pos.y - best.pos.y;
+      const length = Math.hypot(dx, dz) || 1;
+      ball.vel.set((dx / length) * 17, (dz / length) * 17);
+      ball.vy = 3;
+    } else {
+      ball.vel.set(0, 0);
+    }
+    ball.lastTouchTeam = best.team;
+    ball.lastTouchPlayer = best;
+    best.kickCooldown = 0.5;
+    showToast('门将摘球！', 800);
+    return;
+  }
+
+  // 头球：顶向对方球门
+  best.playAnimation('header', 0.45, Math.sign(ball.pos.x - best.pos.x) || 1);
+  const dir = best.team === 'red' ? -1 : 1;
+  const aimX = THREE.MathUtils.clamp(best.pos.x * 0.35, -5, 5);
+  const aimZ = dir * FIELD.halfLength;
+  const dx = aimX - ball.pos.x;
+  const dz = aimZ - ball.pos.y;
+  const length = Math.hypot(dx, dz) || 1;
+  ball.vel.set((dx / length) * 18, (dz / length) * 18);
+  ball.vy = 4.5;
+  ball.y = Math.max(ball.y, 1.7);
+  ball.lastTouchTeam = best.team;
+  ball.lastTouchPlayer = best;
+  best.kickCooldown = 0.35;
+  if (best.isHuman) showToast('头球！', 700);
+}
+
 function handleTackles() {
+  if (ball.y > 1.6) return;
   for (const player of players) {
     if (player.tackleTimer <= 0) continue;
     if (player.pos.distanceTo(ball.pos) < 2) {
@@ -342,7 +416,7 @@ function animate() {
       player.hasBall = false;
     }
     const owner = ball.lastTouchPlayer;
-    if (owner && owner.pos.distanceTo(ball.pos) < 2.5 && ball.vel.length() < 26) {
+    if (owner && ball.y < 1.6 && owner.pos.distanceTo(ball.pos) < 2.5 && ball.vel.length() < 26) {
       owner.hasBall = true;
       owner.dribbling = true;
     }
@@ -365,6 +439,7 @@ function animate() {
 
       ball.update(dt);
       handleBallContact();
+      handleAerialBall();
       handleTackles();
       checkBall();
     }
