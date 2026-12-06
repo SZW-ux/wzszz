@@ -68,6 +68,7 @@ export class Player {
     if (isHuman) {
       this.marker = new THREE.Group();
       const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffd83d });
+      this.markerMaterial = markerMaterial;
       const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.14, 4, 12), markerMaterial);
       ring.rotation.x = Math.PI / 2;
       const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.8, 4), markerMaterial);
@@ -117,8 +118,9 @@ export class Player {
     this.rightArm.rotation.x = swing * 0.8;
 
     if (this.marker) {
-      this.marker.position.y = 4.3 + Math.sin(time * 5) * 0.15;
+      this.marker.position.y = 4.3 + Math.sin(time * (this.calling ? 9 : 5)) * 0.15;
       this.marker.rotation.y += dt * 2;
+      this.markerMaterial.color.setHex(this.calling ? 0x7fe8ff : 0xffd83d);
     }
 
     if (this.callMarker) {

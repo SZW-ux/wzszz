@@ -104,7 +104,7 @@ function findPassTarget(player, team, allPlayers, dir) {
     const ahead = (mate.pos.y - player.pos.y) * dir;
     const openness = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 9);
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
-    const callBonus = mate.calling ? 4 : 0;
+    const callBonus = mate.calling ? (mate.isHuman ? 10 : 4) : 0;
     const score = ahead * 1.4 + openness * 0.9 + lane * 0.9 + callBonus - distance * 0.12;
     if (score > bestScore) {
       bestScore = score;
@@ -174,6 +174,18 @@ function planCarrier(player, team, allPlayers, ball) {
       kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team);
       player.kickCooldown = 1.1;
       setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.95);
+      return;
+    }
+  }
+
+  const callingMate = allPlayers.find((candidate) => candidate.team === team && candidate.isHuman && candidate.calling);
+  if (callingMate && player.kickCooldown <= 0) {
+    const callDistance = dist(player.pos, callingMate.pos);
+    const callLane = laneScore(player.pos, callingMate.pos, allPlayers, team);
+    if (callDistance > 4 && callDistance < 28 && callLane > 1.5) {
+      kickBall(ball, player.pos.x, player.pos.y, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(13 + callDistance * 0.5, 15, 27), team);
+      player.kickCooldown = 0.6;
+      setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.85);
       return;
     }
   }

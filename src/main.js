@@ -61,6 +61,7 @@ const input = createInput();
 let state = 'ready';
 let elapsed = 0;
 let toastTimer = 0;
+let humanCallTimer = 0;
 let restartState = null;
 const clock = new THREE.Clock();
 
@@ -80,6 +81,7 @@ function resetMatch() {
     player.tackleCooldown = 0;
     player.calling = false;
   }
+  humanCallTimer = 0;
   restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
@@ -133,6 +135,15 @@ function updateHuman(dt) {
   }
 
   const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
+  if (!nearBall && input.consume('KeyJ')) {
+    humanCallTimer = 1.4;
+    human.calling = true;
+    showToast('要球！', 700);
+  }
+  if (nearBall && human.calling) {
+    humanCallTimer = 0;
+    human.calling = false;
+  }
   if (nearBall && human.kickCooldown <= 0) {
     if (input.consume('KeyJ')) {
       const mates = players.filter((player) => player.team === 'red' && player !== human);
@@ -292,6 +303,11 @@ function animate() {
       handleBallContact();
       handleTackles();
       checkBall();
+    }
+
+    if (humanCallTimer > 0) {
+      humanCallTimer -= dt;
+      if (humanCallTimer <= 0) human.calling = false;
     }
   }
 
