@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { partTexture, headTextures, ballTexture } from './textures.js';
+import { FIELD } from './world.js';
 
 const SHOE = 0x1d1f26;
 
@@ -235,6 +236,8 @@ export class Player {
     this.trapCooldown = 0;
     // 刚把球停下来的一小段时间里，球就躺在脚下，不再被身体撞开
     this.trapHoldTimer = 0;
+    // 进球庆祝 / 乌龙懊恼：null | 'cheer' | 'dejected'
+    this.emote = null;
     // 初始朝向与 facing 一致（模型正面是 -z），开局第一帧就不会把后脑勺对着球门
     this.yaw = team === 'red' ? 0 : Math.PI;
 
@@ -590,6 +593,49 @@ export class Player {
     p.headYaw = 0;
     p.leftShoulderYaw = 0;
     p.rightShoulderYaw = 0;
+
+    // 进球后的表情动作：庆祝的人举双手蹦，乌龙的人抱头低头
+    if (this.emote === 'cheer') {
+      const beat = Math.sin(time * 7.5);
+      const hop = Math.abs(Math.sin(time * 5.4));
+      // 一蹦一蹦地跳，影子会跟着放大变淡
+      p.bodyY = hop * 0.5;
+      p.bodyRoll = beat * 0.08;
+      p.pitch = -0.18;
+      // 双臂一前一后举成 V 字，靠前后甩动来表达欢呼：斜俯视下手臂才会伸出身体轮廓
+      p.leftArm = -2.35 + beat * 0.4;
+      p.rightArm = 2.35 + beat * 0.4;
+      p.leftArmRoll = 0.35;
+      p.rightArmRoll = -0.35;
+      p.leftElbow = 0.14 + Math.abs(beat) * 0.16;
+      p.rightElbow = 0.14 + Math.abs(beat) * 0.16;
+      p.leftLeg = -0.1 + hop * 0.22;
+      p.rightLeg = -0.1 + hop * 0.22;
+      p.leftKnee = 0.2 + (1 - hop) * 0.4;
+      p.rightKnee = 0.2 + (1 - hop) * 0.4;
+      p.headPitch = -0.28;
+      return p;
+    }
+
+    if (this.emote === 'dejected') {
+      const sway = Math.sin(time * 3.4);
+      // 蹲下去抱着头，整个人矮一截
+      p.bodyY = -0.4;
+      p.pitch = 0.32;
+      p.bodyRoll = sway * 0.04;
+      p.leftArm = -1.15;
+      p.rightArm = -1.15;
+      p.leftArmRoll = -0.15;
+      p.rightArmRoll = 0.15;
+      p.leftElbow = 2.3;
+      p.rightElbow = 2.3;
+      p.leftLeg = 0.35;
+      p.rightLeg = 0.35;
+      p.leftKnee = 0.95;
+      p.rightKnee = 0.95;
+      p.headPitch = 0.6 + sway * 0.05;
+      return p;
+    }
 
     const ease = (t) => t * t * (3 - 2 * t);
     const blend = THREE.MathUtils.lerp;
@@ -1103,6 +1149,8 @@ export class Ball {
     this.holder = null;
     // 定位球摆好、等玩家开球期间，球定在原地不受物理与碰撞影响
     this.frozen = false;
+    // 已经钻进网窝：网兜开始兜球，球不会再从网里飞出去
+    this.inNet = false;
 
     this.mesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 1.15, 1.15),
@@ -1130,6 +1178,7 @@ export class Ball {
     this.lastTouchPlayer = null;
     this.holder = null;
     this.frozen = false;
+    this.inNet = false;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
@@ -1163,9 +1212,9 @@ export class Ball {
     // 记录上一帧位置，供高速球做扫掠碰撞，避免穿过球员
     this.prevPos.copy(this.pos);
     this.pos.addScaledVector(this.vel, dt);
-    // 地面滚动阻力 + 轻微空气阻力：快球衝得远、慢球很快停住
+    // 地面滚动阻力 + 轻微空气阻力：快球衝得远、慢球很快停住；进了网窝再补一道强阻尼
     const speed = this.vel.length();
-    const decay = this.y > 0.9 ? 0.28 : 0.72;
+    const decay = this.inNet ? 4.4 : this.y > 0.9 ? 0.28 : 0.72;
     this.vel.multiplyScalar(Math.exp(-decay * dt));
     if (speed < 1.2 && this.y <= 0.6) this.vel.set(0, 0);
 
@@ -1176,6 +1225,9 @@ export class Ball {
       this.vy = Math.abs(this.vy) > 1.5 ? -this.vy * 0.45 : 0;
     }
 
+    // 球网碰撞：后网、侧网、顶网把球兜在门里
+    this.constrainNet();
+
     this.mesh.position.set(this.pos.x, this.y, this.pos.y);
     this.mesh.rotation.x += this.vel.y * dt * 0.9;
     this.mesh.rotation.z -= this.vel.x * dt * 0.9;
@@ -1184,5 +1236,60 @@ export class Ball {
     this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
     this.shadow.scale.setScalar(1 + height * 0.14);
     this.shadow.material.opacity = Math.max(0.08, 0.3 - height * 0.05);
+  }
+
+  // 球穿过门线：保留一点余势撞上网兜，再被网吞住，不会再飞出场外
+  onGoal(zSign) {
+    this.inNet = true;
+    this.holder = null;
+    this.vel.multiplyScalar(0.5);
+    this.vy *= 0.4;
+    this.y = Math.max(this.y, 0.5);
+    // 别卡在门线上，往网窝里送一段，斜俯视下一眼就能看出球在网里
+    const inside = FIELD.halfLength + 0.95;
+    if (Math.abs(this.pos.y) < inside) this.pos.y = zSign * inside;
+    this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+    this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
+  }
+
+  // 球门笼子里的网：挡后网、侧网、顶网
+  constrainNet() {
+    const { halfLength: hl, goalHalfWidth: gw, goalDepth: gd, goalHeight: gh } = FIELD;
+    const zAbs = Math.abs(this.pos.y);
+    if (zAbs <= hl) {
+      this.inNet = false;
+      return;
+    }
+    // 只认从门框宽度内、横梁下方过去的球；从门楣上方飞过的不算进网，交给界外判定
+    if (!this.inNet) {
+      const inMouth = Math.abs(this.pos.x) < gw - this.radius * 0.35;
+      if (!inMouth || this.y > gh - 0.1) return;
+      this.inNet = true;
+    }
+
+    const r = this.radius * 0.85;
+    const zSign = this.pos.y >= 0 ? 1 : -1;
+
+    // 后网
+    const backLimit = hl + gd - r;
+    if (zAbs > backLimit) {
+      this.pos.y = zSign * backLimit;
+      // 网布吃能量：撞上去就基本黏住，只留一丝回弹，球不会又弹回场内
+      if (this.vel.y * zSign > 0) this.vel.y *= -0.08;
+    }
+
+    // 两侧网
+    const sideLimit = gw - r;
+    if (Math.abs(this.pos.x) > sideLimit) {
+      const side = Math.sign(this.pos.x) || 1;
+      this.pos.x = side * sideLimit;
+      if (this.vel.x * side > 0) this.vel.x *= -0.3;
+    }
+
+    // 顶网
+    if (this.y > gh - r) {
+      this.y = gh - r;
+      if (this.vy > 0) this.vy *= -0.25;
+    }
   }
 }

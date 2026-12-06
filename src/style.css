@@ -215,7 +215,7 @@ html, body {
 .goal-text {
   position: fixed;
   left: 50%;
-  top: 38%;
+  top: 32%;
   transform: translate(-50%, -50%);
   font-family: 'Press Start 2P', 'Courier New', monospace;
   font-size: clamp(32px, 7vw, 92px);
@@ -226,10 +226,28 @@ html, body {
   text-shadow: 6px 8px 0 #14160f;
   pointer-events: none;
   z-index: 40;
-  animation: goal-pop 1.6s cubic-bezier(0.2, 1.5, 0.35, 1) forwards;
+  text-align: center;
+  animation: goal-pop 2.2s cubic-bezier(0.2, 1.5, 0.35, 1) forwards;
 }
 .goal-text.goal-red { color: #ff5a4a; }
 .goal-text.goal-blue { color: #58a8ff; }
+/* 乌龙球：主字后面挂一行小字，一眼能看出不是正常进球 */
+.goal-text.goal-own {
+  color: #ffcf4a;
+  letter-spacing: 4px;
+}
+.goal-text .goal-sub {
+  display: block;
+  margin-top: 0.18em;
+  font-size: 0.32em;
+  letter-spacing: 0.2em;
+  text-indent: 0.2em;
+  color: #ffeeb8;
+  /* 中文字形笔画细，粗描边会糊成黑块，改用 1px 描边 + 四向投影压边 */
+  -webkit-text-stroke: 1px #14160f;
+  text-shadow: 2px 0 0 #14160f, -2px 0 0 #14160f, 0 2px 0 #14160f, 0 -2px 0 #14160f,
+    4px 5px 0 #14160f;
+}
 @keyframes goal-pop {
   0% { transform: translate(-50%, -50%) scale(0.35); opacity: 0; }
   14% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }

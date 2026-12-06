@@ -232,11 +232,14 @@ function resetMatch() {
     player.catchCooldown = 0;
     player.aim.set(0, player.team === 'red' ? -1 : 1);
     player.aimArrow.visible = false;
+    player.emote = null;
   }
   setControlled(players[0]);
   resetCharge();
   input.clearReleases();
   restartState = null;
+  winnerIsOwnGoal = false;
+  ogPlayer = null;
   shakeTime = 0;
   followX = 0;
   followZ = 0;
@@ -251,19 +254,42 @@ function resetMatch() {
 // 进球瞬间：先停一拍慢慢庆祝，再弹结算面板
 let celebrateTimer = 0;
 let winnerTeam = 'red';
+let winnerIsOwnGoal = false;
+let ogPlayer = null;
 
-function startCelebration(winner) {
+function playerLabel(player) {
+  if (!player) return '防守球员';
+  return `${player.team === 'red' ? '红队' : '蓝队'} ${player.index + 1} 号`;
+}
+
+function startCelebration(winner, ownGoalBy = null) {
   winnerTeam = winner;
+  winnerIsOwnGoal = Boolean(ownGoalBy);
+  ogPlayer = ownGoalBy || null;
   state = 'celebrate';
-  celebrateTimer = 1.6;
+  celebrateTimer = 2.2;
   resetCharge();
   addShake(0.9, 0.55);
   sfx('goal');
   triggerFlash();
+
+  // 进球方举双手庆祝，乌龙的人抱头懊恼；大家站定，不再带着惯性滑步
+  for (const player of players) {
+    player.vel.set(0, 0);
+    player.emote = player.team === winner ? 'cheer' : null;
+  }
+  if (ogPlayer) ogPlayer.emote = 'dejected';
+
   if (goalTextEl) {
-    goalTextEl.textContent = winner === 'red' ? 'GOAL!' : 'GOAL!';
-    goalTextEl.classList.remove('hidden', 'goal-red', 'goal-blue');
+    goalTextEl.innerHTML = winnerIsOwnGoal
+      ? 'OWN GOAL!<span class="goal-sub">乌龙球</span>'
+      : 'GOAL!';
+    goalTextEl.classList.remove('hidden', 'goal-red', 'goal-blue', 'goal-own');
     goalTextEl.classList.add(winner === 'red' ? 'goal-red' : 'goal-blue');
+    if (winnerIsOwnGoal) goalTextEl.classList.add('goal-own');
+  }
+  if (winnerIsOwnGoal) {
+    showToast(`${playerLabel(ogPlayer)} 自摆乌龙，${winner === 'red' ? '红队' : '蓝队'}获胜`, 2400);
   }
 }
 
@@ -274,12 +300,12 @@ function endMatch(winner) {
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
   if (goalTextEl) goalTextEl.classList.add('hidden');
-  if (winner === 'red') {
-    resultTitle.textContent = '红队获胜';
-    resultText.textContent = '金球制胜！红队进球，比赛结束。';
+  const winnerLabel = winner === 'red' ? '红队' : '蓝队';
+  resultTitle.textContent = `${winnerLabel}获胜`;
+  if (winnerIsOwnGoal) {
+    resultText.textContent = `金球制胜！${playerLabel(ogPlayer)} 自摆乌龙，${winnerLabel}收下大礼。`;
   } else {
-    resultTitle.textContent = '蓝队获胜';
-    resultText.textContent = '金球制胜！蓝队进球，比赛结束。';
+    resultText.textContent = `金球制胜！${winnerLabel}进球，比赛结束。`;
   }
 }
 
@@ -827,6 +853,7 @@ function beginRestart(type, team, x, z) {
   }
   ball.holder = null;
   ball.frozen = false;
+  ball.inNet = false;
   ball.vel.set(0, 0);
   ball.vy = 0;
   ball.y = 0.5;
@@ -914,12 +941,17 @@ function checkBall() {
   if (ball.holder) return;
   const absX = Math.abs(ball.pos.x);
   const absZ = Math.abs(ball.pos.y);
-  const inGoalMouth = absX < FIELD.goalHalfWidth;
 
-  if (absZ > FIELD.halfLength + 0.6) {
+  if (absZ > FIELD.halfLength + 0.3) {
     const zSign = Math.sign(ball.pos.y);
+    // 真正的进球：从门框宽度内、横梁下方越过门线；从门楣上方飞过算界外
+    const inGoalMouth = absX < FIELD.goalHalfWidth - 0.2 && ball.y < FIELD.goalHeight - 0.15;
     if (inGoalMouth) {
-      startCelebration(zSign === 1 ? 'blue' : 'red');
+      const scoringTeam = zSign === 1 ? 'blue' : 'red';
+      // 最后触球的是丢球方 → 乌龙：进球记给对面，账算在自家球员头上
+      const ownGoal = ball.lastTouchTeam && ball.lastTouchTeam !== scoringTeam;
+      ball.onGoal(zSign);
+      startCelebration(scoringTeam, ownGoal ? ball.lastTouchPlayer : null);
       return;
     }
 
@@ -1027,6 +1059,7 @@ function animate() {
     for (const player of players) {
       player.dribbling = false;
       player.hasBall = false;
+      player.vel.set(0, 0);
       player.update(dt, elapsed);
     }
     ball.update(dt);
@@ -1048,7 +1081,6 @@ window.addEventListener('resize', () => {
 });
 
 animate();
-
 
 
 
