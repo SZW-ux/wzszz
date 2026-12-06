@@ -48,7 +48,8 @@ export class Player {
     this.pos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
     this.facing = new THREE.Vector2(0, team === 'red' ? -1 : 1);
-    this.speed = isHuman ? 13.5 : isGoalkeeper ? 10.5 : 12;
+    this.speed = isHuman ? 12.8 : isGoalkeeper ? 9.2 : 10.4;
+    this.holdTimer = 0;
     this.radius = 0.85;
     this.kickCooldown = 0;
     this.aiTimer = 0;
@@ -301,6 +302,7 @@ export class Player {
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
     if (this.tackleTimer > 0) this.tackleTimer -= dt;
     if (this.tackleCooldown > 0) this.tackleCooldown -= dt;
+    if (this.holdTimer > 0) this.holdTimer -= dt;
   }
 }
 
@@ -344,7 +346,7 @@ export class Ball {
 
   update(dt) {
     this.pos.addScaledVector(this.vel, dt);
-    this.vel.multiplyScalar(Math.exp(-1.3 * dt));
+    this.vel.multiplyScalar(Math.exp(-1.35 * dt));
 
     this.vy -= 20 * dt;
     this.y += this.vy * dt;

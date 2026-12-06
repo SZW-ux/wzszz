@@ -33,17 +33,17 @@ createWorld(scene);
 
 const players = [];
 const redFormation = [
-  [0, -8, false, 'ST'],
-  [-8, 12, false, 'DF'],
-  [8, 12, false, 'DF'],
-  [0, 2, false, 'MF'],
+  [0, -9, false, 'ST'],
+  [-7, 10, false, 'DF'],
+  [7, 10, false, 'DF'],
+  [0, 0, false, 'MF'],
   [0, 28, true, 'GK'],
 ];
 const blueFormation = [
-  [0, 8, false, 'ST'],
-  [-8, -12, false, 'DF'],
-  [8, -12, false, 'DF'],
-  [0, -2, false, 'MF'],
+  [0, 9, false, 'ST'],
+  [-7, -10, false, 'DF'],
+  [7, -10, false, 'DF'],
+  [0, 0, false, 'MF'],
   [0, -28, true, 'GK'],
 ];
 
@@ -156,9 +156,9 @@ function updateHuman(dt) {
   }
 
   const sprint = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
-  const speed = human.speed * (sprint ? 1.35 : 1);
+  const speed = human.speed * (sprint ? 1.3 : 1);
   const desired = new THREE.Vector2(mx * speed, mz * speed);
-  human.vel.lerp(desired, Math.min(1, dt * 12));
+  human.vel.lerp(desired, Math.min(1, dt * 9));
 
   if (input.consume('KeyL') && human.tackleCooldown <= 0) {
     const opponents = players.filter((player) => player.team === 'blue');
@@ -204,8 +204,8 @@ function updateHuman(dt) {
     });
     if (input.consume('KeyJ')) {
       const mate = mates[0];
-      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red', human, 'pass');
-      human.kickCooldown = 0.4;
+      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 17, 'red', human, 'pass');
+      human.kickCooldown = 0.45;
       showToast('传球！', 700);
     }
     if (input.consume('KeyU')) {
@@ -214,18 +214,18 @@ function updateHuman(dt) {
       const targetX = forward ? forward.pos.x + forward.vel.x * 0.6 : THREE.MathUtils.clamp(human.pos.x * 0.3, -10, 10);
       const targetZ = forward ? forward.pos.y + forward.vel.y * 0.6 : -FIELD.halfLength * 0.6;
       const distance = Math.hypot(targetX - human.pos.x, targetZ - human.pos.y);
-      kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, THREE.MathUtils.clamp(17 + distance * 0.45, 19, 31), 'red', human, 'pass', 0.9);
-      human.kickCooldown = 0.6;
+      kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, THREE.MathUtils.clamp(15 + distance * 0.5, 17, 28), 'red', human, 'pass', 0.9);
+      human.kickCooldown = 0.65;
       showToast('高空挑传！', 900);
     }
     if (input.consume('KeyK') || input.consume('Space')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32, 'red', human, 'shoot');
-      human.kickCooldown = 0.7;
+      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 30, 'red', human, 'shoot');
+      human.kickCooldown = 0.8;
       showToast('射门！', 700);
     }
     if (input.consume('KeyI')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 29, 'red', human, 'shoot', 0.7);
-      human.kickCooldown = 0.8;
+      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 27, 'red', human, 'shoot', 0.7);
+      human.kickCooldown = 0.9;
       showToast('挑射！', 900);
     }
   }
@@ -366,11 +366,11 @@ function completeRestart() {
     const mate = mates[0];
     const targetX = mate ? mate.pos.x : -Math.sign(ball.pos.x) * 10;
     const targetZ = mate ? mate.pos.y : ball.pos.y;
-    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 17, team, taker, 'pass');
+    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 16, team, taker, 'pass');
   } else if (type === 'corner') {
-    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 12, 23, team, taker, 'shoot');
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 12, 22, team, taker, 'shoot');
   } else {
-    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 25, team, taker, 'shoot');
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 24, team, taker, 'shoot');
   }
 }
 
