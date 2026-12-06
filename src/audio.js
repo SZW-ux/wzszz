@@ -91,6 +91,15 @@ export function sfx(name) {
     case 'catch':
       blip({ freq: 640, to: 460, dur: 0.07, vol: 0.35 });
       break;
+    case 'trap':
+      blip({ freq: 300, to: 210, dur: 0.07, vol: 0.24 });
+      break;
+    case 'touch':
+      blip({ freq: 520, to: 420, dur: 0.04, vol: 0.16 });
+      break;
+    case 'jump':
+      blip({ freq: 460, to: 700, dur: 0.08, vol: 0.14 });
+      break;
     case 'parry':
       blip({ freq: 520, to: 880, dur: 0.07, vol: 0.35 });
       noise({ dur: 0.05, vol: 0.16, cutoff: 2600 });

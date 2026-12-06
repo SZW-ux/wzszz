@@ -608,6 +608,8 @@ function handleBallContact() {
     const distance = Math.hypot(dx, dz);
     const minDistance = player.radius + ball.radius;
     if (distance < minDistance && distance > 0.001) {
+      // 刚停下来的球先贴在脚下，不要马上又被身体撞开
+      if (player.trapHoldTimer > 0) continue;
       // 门将：慢球/扑救路线上的球直接抱住，大力射门则单拳托出
       if (player.isGoalkeeper && player.kickCooldown <= 0 && player.tackleTimer <= 0 && player.catchCooldown <= 0) {
         const speed = ball.vel.length();
@@ -623,6 +625,44 @@ function handleBallContact() {
       }
       const nx = dx / distance;
       const nz = dz / distance;
+      const incoming = ball.vel.length();
+      // 来球是不是朝自己飞过来（带球时球在脚前是往外走的，不会误判成接球）
+      const approach = -(ball.vel.x * nx + ball.vel.y * nz);
+
+      // 停球：中等力度以下的来球，抬脚把球卸在脚前，而不是硬弹开
+      if (
+        approach > 3 &&
+        incoming > 5 &&
+        incoming < 44 &&
+        player.trapCooldown <= 0 &&
+        player.tackleTimer <= 0 &&
+        player.kickCooldown <= 0
+      ) {
+        player.trapCooldown = 0.5;
+        player.trapHoldTimer = 0.55;
+        player.playAnimation('trap', 0.34, Math.sign(dx) || 1);
+        ball.pos.x = px + nx * 1.15;
+        ball.pos.y = pz + nz * 1.15;
+        ball.prevPos.copy(ball.pos);
+        // 卸掉大部分来球速度，只留一点点前窜，接着就能带球
+        ball.vel.set(player.vel.x * 0.5 + nx * 1.8, player.vel.y * 0.5 + nz * 1.8);
+        ball.vy = 0;
+        ball.y = 0.5;
+        ball.lastTouchTeam = player.team;
+        ball.lastTouchPlayer = player;
+        player.dribbling = true;
+        sfx('trap');
+        if (player.isHuman) showToast('停球', 450);
+        continue;
+      }
+
+      // 轻触：慢球滚到脚边，脚内侧一拨把球接住
+      if (approach > 0.4 && incoming < 5 && player.trapCooldown <= 0 && !player.dribbling && player.kickCooldown <= 0) {
+        player.trapCooldown = 0.35;
+        player.playAnimation('touch', 0.2);
+        sfx('touch');
+      }
+
       ball.pos.x = px + nx * minDistance;
       ball.pos.y = pz + nz * minDistance;
       ball.prevPos.copy(ball.pos);
@@ -692,6 +732,22 @@ function handleAerialBall() {
       best = player;
     }
   }
+  // 争顶：附近的其他人跟着起跳干扰，足球落下时场上一片起跳
+  let jumpers = 0;
+  for (const player of players) {
+    if (player === best || jumpers >= 2) continue;
+    if (player.jumpTimer > 0 || player.jumpCooldown > 0) continue;
+    if (player.anim.timer > 0 || player.tackleTimer > 0) continue;
+    const gap = player.pos.distanceTo(ball.pos);
+    const reach = player.isGoalkeeper ? 3.4 : 3.2;
+    if (gap < reach && gap > 1.2) {
+      player.startJump(0.5 + Math.random() * 0.14, 0.44);
+      player.jumpCooldown = 1.1;
+      player.playAnimation('jump', 0.44);
+      jumpers += 1;
+    }
+  }
+
   if (!best || best.anim.timer > 0 || best.kickCooldown > 0) return;
 
   if (best.isGoalkeeper) {
@@ -699,6 +755,7 @@ function handleAerialBall() {
     const speed = ball.vel.length();
     if (speed > 22) {
       best.playAnimation('punch', 0.45, Math.sign(ball.pos.x - best.pos.x) || 1);
+      best.startJump(0.3, 0.4);
       const side = Math.sign(ball.pos.x - best.pos.x) || 1;
       const pushZ = best.team === 'red' ? -1 : 1;
       ball.vel.set(side * 17, pushZ * 13);
@@ -711,6 +768,8 @@ function handleAerialBall() {
       if (best.team === 'blue') showToast('门将托出横梁！', 850);
       return;
     }
+    // 高球跳起来摘，低平球站着抱
+    if (ball.y > 1.9) best.startJump(0.42, 0.42);
     keeperCatch(best, 'catch');
     if (best.team === 'blue') showToast('门将摘球！', 800);
     return;

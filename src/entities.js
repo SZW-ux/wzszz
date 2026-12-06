@@ -131,6 +131,7 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
 
   return {
     group,
+    head,
     leftLeg: leftLeg.hip,
     rightLeg: rightLeg.hip,
     leftKnee: leftLeg.knee,
@@ -194,6 +195,7 @@ export class Player {
     this.rightArm = parts.rightArm;
     this.leftElbow = parts.leftElbow;
     this.rightElbow = parts.rightElbow;
+    this.head = parts.head;
 
     // 姿态混合：每帧算出目标姿态再插值过去，动作切换不再硬切
     this.pose = {
@@ -211,6 +213,11 @@ export class Player {
       rightArmRoll: 0,
       leftElbow: 0,
       rightElbow: 0,
+      // 头与肩的独立通道：带球时低头找球、争顶时抬头、摆臂时肩部跟着转
+      headPitch: 0,
+      headYaw: 0,
+      leftShoulderYaw: 0,
+      rightShoulderYaw: 0,
     };
     this.poseTarget = { ...this.pose };
     this.activeAnim = 'idle';
@@ -218,6 +225,16 @@ export class Player {
     this.lastSpeed = 0;
     this.gaitLean = 0;
     this.turnLean = 0;
+    // 起跳：真实的滞空时间，落地还有一小段屈膝缓冲
+    this.jumpTimer = 0;
+    this.jumpDuration = 0;
+    this.jumpPower = 0;
+    this.jumpPhase = 0;
+    this.jumpCooldown = 0;
+    this.landTimer = 0;
+    this.trapCooldown = 0;
+    // 刚把球停下来的一小段时间里，球就躺在脚下，不再被身体撞开
+    this.trapHoldTimer = 0;
     // 初始朝向与 facing 一致（模型正面是 -z），开局第一帧就不会把后脑勺对着球门
     this.yaw = team === 'red' ? 0 : Math.PI;
 
@@ -376,6 +393,15 @@ export class Player {
     this.anim.side = side;
   }
 
+  // 起跳：power 是滞空高度，duration 是整段空中时间
+  startJump(power = 0.6, duration = 0.44) {
+    this.jumpTimer = duration;
+    this.jumpDuration = duration;
+    this.jumpPower = power;
+    this.jumpPhase = 0;
+    this.landTimer = 0;
+  }
+
   update(dt, time) {
     this.pos.addScaledVector(this.vel, dt);
     if (this.vel.lengthSq() > 0.1) {
@@ -423,7 +449,21 @@ export class Player {
     const pose = this.pose;
     for (const key in pose) pose[key] += (target[key] - pose[key]) * k;
 
-    this.mesh.position.set(this.pos.x + pose.bodyX, pose.bodyY, this.pos.y);
+    // 起跳滞空：抛物线高度直接叠加到身体上，影子会跟着放大变淡
+    let jumpLift = 0;
+    if (this.jumpTimer > 0) {
+      this.jumpTimer = Math.max(0, this.jumpTimer - dt);
+      this.jumpPhase = this.jumpDuration > 0 ? 1 - this.jumpTimer / this.jumpDuration : 1;
+      jumpLift = this.jumpPower * Math.sin(Math.PI * this.jumpPhase);
+      if (this.jumpTimer <= 0) this.landTimer = 0.16;
+    }
+    if (this.landTimer > 0) {
+      this.landTimer = Math.max(0, this.landTimer - dt);
+      // 落地缓冲：先沉后起，落地不会硬生生停在最高点的收腿姿态
+      jumpLift -= 0.12 * Math.sin(Math.PI * (1 - this.landTimer / 0.16));
+    }
+
+    this.mesh.position.set(this.pos.x + pose.bodyX, pose.bodyY + jumpLift, this.pos.y);
     this.mesh.rotation.x = pose.pitch;
     this.mesh.rotation.z = pose.bodyRoll;
     // 肢体挂在关节上，旋转方向与旧的中心旋转相反，这里统一取反
@@ -437,11 +477,15 @@ export class Player {
     this.rightArm.rotation.z = -pose.rightArmRoll;
     this.leftElbow.rotation.x = pose.leftElbow;
     this.rightElbow.rotation.x = pose.rightElbow;
+    this.leftArm.rotation.y = -pose.leftShoulderYaw;
+    this.rightArm.rotation.y = -pose.rightShoulderYaw;
+    this.head.rotation.x = -pose.headPitch;
+    this.head.rotation.y = -pose.headYaw;
 
     this.shadow.position.set(this.pos.x + pose.bodyX, 0.02, this.pos.y);
-    const lift = Math.max(0, pose.bodyY);
+    const lift = Math.max(0, pose.bodyY + jumpLift);
     this.shadow.scale.setScalar(1 + lift * 0.32);
-    this.shadow.material.opacity = 0.34 - lift * 0.1;
+    this.shadow.material.opacity = Math.max(0.1, 0.34 - lift * 0.1);
 
     this.marker.visible = this.isHuman;
     if (this.marker.visible) {
@@ -520,6 +564,9 @@ export class Player {
     if (this.diveCooldown > 0) this.diveCooldown -= dt;
     if (this.releaseTimer > 0) this.releaseTimer -= dt;
     if (this.catchCooldown > 0) this.catchCooldown -= dt;
+    if (this.jumpCooldown > 0) this.jumpCooldown -= dt;
+    if (this.trapCooldown > 0) this.trapCooldown -= dt;
+    if (this.trapHoldTimer > 0) this.trapHoldTimer -= dt;
   }
 
   // 姿态目标：跑动 / 带球 / 传射 / 门将动作都在这里算好，再由 update 混合过去
@@ -539,6 +586,10 @@ export class Player {
     p.rightArmRoll = 0;
     p.leftElbow = 0.32;
     p.rightElbow = 0.32;
+    p.headPitch = 0;
+    p.headYaw = 0;
+    p.leftShoulderYaw = 0;
+    p.rightShoulderYaw = 0;
 
     const ease = (t) => t * t * (3 - 2 * t);
     const blend = THREE.MathUtils.lerp;
@@ -546,38 +597,60 @@ export class Player {
 
     if (active === 'idle') {
       if (this.dribbling) {
-        // 带球：重心压低、小碎步，脚不停地点球，上身跟着节奏晃
-        const stride = time * 15;
+        // 带球：球黏在脚前，两只脚交替向前点球；速度越快触球越急、步子越大
+        const pace = Math.min(this.vel.length() / (this.speed * 0.8), 1.15);
+        const stride = time * (8.5 + pace * 6.5);
         const swing = Math.sin(stride);
-        p.leftLeg = swing * 0.6;
-        p.rightLeg = -swing * 0.6;
-        p.leftKnee = 0.3 + Math.max(0, -swing) * 0.85;
-        p.rightKnee = 0.3 + Math.max(0, swing) * 0.85;
-        p.leftArm = -swing * 0.5;
-        p.rightArm = swing * 0.5;
-        p.leftElbow = 0.95;
-        p.rightElbow = 0.95;
-        p.bodyY = -0.07 + Math.abs(swing) * 0.06;
-        p.bodyRoll = swing * 0.07 + this.turnLean * 0.8;
-        p.pitch = -0.2 - this.gaitLean;
+        const touchR = Math.max(0, swing);
+        const touchL = Math.max(0, -swing);
+        // 触球脚向前上方点出（负角=向前），另一只脚收回身体下方支撑
+        p.rightLeg = -0.78 * touchR + 0.26 * (1 - touchR);
+        p.leftLeg = -0.78 * touchL + 0.26 * (1 - touchL);
+        p.rightKnee = 0.18 + 0.72 * touchR;
+        p.leftKnee = 0.18 + 0.72 * touchL;
+        p.rightShoulderYaw = 0.14 * swing;
+        p.leftShoulderYaw = -0.14 * swing;
+        // 双手放在身体两侧护球，前臂朝下，不会糊在胸前
+        p.leftArm = 0.16 + swing * 0.2;
+        p.rightArm = 0.16 - swing * 0.2;
+        p.leftElbow = 0.58;
+        p.rightElbow = 0.58;
+        p.leftArmRoll = 0.28;
+        p.rightArmRoll = -0.28;
+        p.bodyY = -0.07 + Math.abs(swing) * 0.05;
+        p.bodyRoll = swing * 0.06 + this.turnLean * 0.8;
+        p.pitch = -(0.16 + 0.1 * pace) - this.gaitLean;
+        // 略微低头看球，不要弯成鞠躬
+        p.headPitch = 0.14 + 0.06 * pace;
+        p.headYaw = swing * 0.04;
       } else if (move > 0.04) {
-        // 跑动：大腿前后摆、摆动腿屈膝收腿、每步一次弹跳、上身随速度前倾
-        const stride = time * (8.5 + move * 5.5);
+        // 跑动：慢跑和冲刺是两种步态，步频、摆幅、前倾、摆臂都随速度变化
+        const sprint = THREE.MathUtils.clamp((move - 0.5) / 0.7, 0, 1);
+        const stride = time * (7.2 + move * 6.4);
         const swing = Math.sin(stride);
-        const amp = 0.92 * move;
+        const amp = 0.62 + 0.55 * sprint;
+        // 摆动腿抬膝、屈膝收腿；后摆时小腿也跟着甩起来（脚后跟踢臀）
+        const liftL = Math.max(0, -swing);
+        const liftR = Math.max(0, swing);
         p.leftLeg = swing * amp;
         p.rightLeg = -swing * amp;
-        p.leftKnee = 0.1 + Math.max(0, -swing) * 1.35 * move;
-        p.rightKnee = 0.1 + Math.max(0, swing) * 1.35 * move;
-        p.leftArm = -swing * 1.0 * move;
-        p.rightArm = swing * 1.0 * move;
-        p.leftElbow = 0.5 + 0.5 * move + Math.max(0, -swing) * 0.4;
-        p.rightElbow = 0.5 + 0.5 * move + Math.max(0, swing) * 0.4;
-        p.leftArmRoll = 0.14 * move;
-        p.rightArmRoll = -0.14 * move;
-        p.bodyY = -0.02 + Math.abs(swing) * 0.085 * move;
-        p.bodyRoll = swing * 0.06 * move + this.turnLean;
-        p.pitch = -0.1 - 0.13 * move - this.gaitLean;
+        p.leftKnee = 0.12 + liftL * (0.85 + 0.6 * sprint) + Math.max(0, swing) * 0.5;
+        p.rightKnee = 0.12 + liftR * (0.85 + 0.6 * sprint) + Math.max(0, -swing) * 0.5;
+        // 摆臂：前摆时肘部展开、向后摆时收肘，手不会糊在胸前
+        const armAmp = 0.48 + 0.4 * sprint;
+        p.leftArm = -swing * armAmp;
+        p.rightArm = swing * armAmp;
+        p.leftElbow = 0.62 - 0.35 * Math.max(0, swing) + 0.12 * sprint;
+        p.rightElbow = 0.62 - 0.35 * Math.max(0, -swing) + 0.12 * sprint;
+        p.leftArmRoll = 0.2 + 0.08 * sprint;
+        p.rightArmRoll = -(0.2 + 0.08 * sprint);
+        // 每步一次弹跳：冲刺时上下起伏更明显
+        p.bodyY = -0.02 + Math.abs(swing) * (0.05 + 0.06 * sprint);
+        p.bodyRoll = swing * 0.05 * move + this.turnLean;
+        p.pitch = -(0.08 + 0.2 * sprint) - this.gaitLean;
+        // 身体前倾时抬头保持视线水平
+        p.headPitch = -(0.06 + 0.12 * sprint);
+        p.headYaw = Math.sin(stride * 0.5) * 0.04;
       } else {
         // 站立：呼吸起伏 + 轻微晃身
         const breathe = Math.sin(time * 2.1);
@@ -589,6 +662,7 @@ export class Player {
         p.leftKnee = 0.08;
         p.rightKnee = 0.08;
         p.pitch = -0.03;
+        p.headYaw = Math.sin(time * 0.7) * 0.12;
       }
     }
 
@@ -724,6 +798,114 @@ export class Player {
         p.leftElbow = blend(0.4, 0.32, t);
         p.rightElbow = blend(0.4, 0.32, t);
       }
+    } else if (active === 'jump') {
+      // 起跳争顶：蹬地伸展 → 空中收腿张臂 → 落地前伸腿（高度由 jumpTimer 叠加）
+      const jp = this.jumpTimer > 0 ? this.jumpPhase : phase;
+      if (jp < 0.22) {
+        const t = ease(jp / 0.22);
+        p.leftLeg = blend(0, 0.3, t);
+        p.rightLeg = blend(0, 0.3, t);
+        p.leftKnee = blend(0.12, 0.02, t);
+        p.rightKnee = blend(0.12, 0.02, t);
+        p.leftArm = blend(0, -1.0, t);
+        p.rightArm = blend(0, -1.0, t);
+        p.leftElbow = 0.6;
+        p.rightElbow = 0.6;
+        p.pitch = -0.06;
+      } else if (jp < 0.72) {
+        const t = ease((jp - 0.22) / 0.5);
+        p.leftLeg = blend(0.3, -0.55, t);
+        p.rightLeg = blend(0.3, -0.45, t);
+        p.leftKnee = blend(0.02, 1.05, t);
+        p.rightKnee = blend(0.02, 0.95, t);
+        p.leftArm = blend(-1.0, 0.35, t);
+        p.rightArm = blend(-1.0, 0.35, t);
+        p.leftArmRoll = 0.4 * t;
+        p.rightArmRoll = -0.4 * t;
+        p.leftElbow = 0.75;
+        p.rightElbow = 0.75;
+        p.pitch = blend(-0.06, -0.2, t);
+        p.headPitch = -0.16;
+      } else {
+        const t = ease((jp - 0.72) / 0.28);
+        p.leftLeg = blend(-0.55, 0.12, t);
+        p.rightLeg = blend(-0.45, 0.12, t);
+        p.leftKnee = blend(1.05, 0.45, t);
+        p.rightKnee = blend(0.95, 0.45, t);
+        p.leftArm = blend(0.35, 0, t);
+        p.rightArm = blend(0.35, 0, t);
+        p.leftArmRoll = blend(0.4, 0, t);
+        p.rightArmRoll = blend(-0.4, 0, t);
+        p.leftElbow = blend(0.75, 0.45, t);
+        p.rightElbow = blend(0.75, 0.45, t);
+        p.pitch = blend(-0.2, -0.05, t);
+      }
+    } else if (active === 'trap') {
+      // 停球：抬脚迎球 → 脚背往回收把球卸在脚前 → 落脚踩定
+      if (phase < 0.36) {
+        const t = ease(phase / 0.36);
+        // 脚抬到身前，脚背朝向来球
+        p.rightLeg = blend(0, -1.2, t);
+        p.rightKnee = blend(0.15, 1.5, t);
+        p.leftLeg = blend(0, 0.12, t);
+        p.leftKnee = blend(0.1, 0.34, t);
+        p.bodyY = blend(0, -0.12, t);
+        p.bodyRoll = 0.1 * t;
+        p.pitch = 0.1 * t;
+        p.leftArm = blend(0, 0.4, t);
+        p.rightArm = blend(0, -0.3, t);
+        p.leftArmRoll = 0.35 * t;
+        p.rightArmRoll = -0.35 * t;
+        p.leftElbow = blend(0.32, 0.75, t);
+        p.rightElbow = blend(0.32, 0.7, t);
+        p.headPitch = 0.3 * t;
+      } else if (phase < 0.66) {
+        const t = ease((phase - 0.36) / 0.3);
+        // 脚往下收，把球卸在脚前
+        p.rightLeg = blend(-1.2, -0.4, t);
+        p.rightKnee = blend(1.5, 0.62, t);
+        p.leftLeg = blend(0.12, 0.06, t);
+        p.leftKnee = blend(0.34, 0.5, t);
+        p.bodyY = blend(-0.12, -0.2, t);
+        p.bodyRoll = blend(0.1, 0.03, t);
+        p.pitch = blend(0.1, 0.04, t);
+        p.leftArm = blend(0.4, 0.3, t);
+        p.rightArm = blend(-0.3, -0.1, t);
+        p.leftElbow = blend(0.75, 0.6, t);
+        p.rightElbow = blend(0.7, 0.6, t);
+        p.headPitch = blend(0.3, 0.36, t);
+      } else {
+        const t = ease((phase - 0.66) / 0.34);
+        p.rightLeg = blend(-0.4, 0, t);
+        p.rightKnee = blend(0.62, 0.14, t);
+        p.leftLeg = blend(0.06, 0, t);
+        p.leftKnee = blend(0.5, 0.12, t);
+        p.bodyY = blend(-0.2, -0.02, t);
+        p.bodyRoll = blend(0.03, 0, t);
+        p.pitch = blend(0.04, -0.03, t);
+        p.leftArm = blend(0.3, 0, t);
+        p.rightArm = blend(-0.1, 0, t);
+        p.leftArmRoll = blend(0.35, 0, t);
+        p.rightArmRoll = blend(-0.35, 0, t);
+        p.leftElbow = blend(0.6, 0.32, t);
+        p.rightElbow = blend(0.6, 0.32, t);
+        p.headPitch = blend(0.36, 0.1, t);
+      }
+    } else if (active === 'touch') {
+      // 触球：脚内侧轻轻一点，把球拨到带球位置
+      const s = Math.sin(phase * Math.PI);
+      p.rightLeg = -0.55 * s;
+      p.rightKnee = 0.16 + 0.3 * s;
+      p.leftLeg = 0.1 * s;
+      p.leftKnee = 0.14 + 0.1 * s;
+      p.rightShoulderYaw = 0.18 * s;
+      p.bodyY = -0.03 - 0.05 * s;
+      p.pitch = -0.06 - 0.08 * s;
+      p.leftArm = 0.22 * s;
+      p.rightArm = 0.18 * s;
+      p.leftElbow = 0.4;
+      p.rightElbow = 0.4;
+      p.headPitch = 0.24 * s;
     } else if (active === 'save') {
       const side = this.anim.side;
       p.bodyRoll = side * 1.25 * Math.sin(phase * Math.PI);

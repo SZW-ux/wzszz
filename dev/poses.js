@@ -77,6 +77,9 @@ camera.lookAt(0, 1.7, 0);
 // 姿态是混合出来的，需要多跑几帧才会收敛到目标；同时锁住动作进度
 const move = Number(params.get('move') || 0);
 const simTime = Number(params.get('t') || 0);
+const jumpPower = Number(params.get('jump') || 0.6);
+const dribbling = params.get('dribble') === '1' || type === 'dribble';
+if (type === 'dribble') player.anim.type = 'idle';
 if (move > 0) player.vel.set(0, -player.speed * Math.min(move, 1.3));
 const lockedTimer = player.anim.timer;
 if (type === 'tackle') {
@@ -86,6 +89,13 @@ for (let i = 0; i < 120; i += 1) {
   player.anim.timer = lockedTimer;
   player.animSwitch = 0;
   if (type === 'tackle') player.tackleTimer = 0.4;
+  if (type === 'jump') {
+    player.jumpDuration = duration;
+    player.jumpTimer = duration * (1 - phase);
+    player.jumpPower = jumpPower;
+    player.jumpPhase = phase;
+  }
+  player.dribbling = dribbling;
   player.pos.set(0, 0);
   player.update(1 / 120, simTime + i / 120);
 }
