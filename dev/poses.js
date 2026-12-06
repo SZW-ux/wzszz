@@ -4,6 +4,7 @@ import { Player } from '../src/entities.js';
 // 动作预览器：用于逐个检查球员/门将的动作幅度与朝向。
 // 用法：/dev/poses.html?type=dive&phase=0.45&side=1&view=side
 // view 可选 side（侧面）/ top（俯视，接近游戏内视角）/ front（正面）
+// look 选外观 0-4（对应 entities.js 的 LOOKS），yaw 指定朝向角度（0 = 正对 -z）
 
 const params = new URLSearchParams(location.search);
 const type = params.get('type') || 'idle';
@@ -12,6 +13,9 @@ const side = Number(params.get('side') || 1);
 const view = params.get('view') || 'side';
 const duration = Number(params.get('duration') || 4);
 const keeper = params.get('keeper') !== '0';
+// look 选外观（0-4 对应 entities.js 里的 LOOKS），yaw 用角度指定朝向，0 = 正对 -z
+const lookIndex = Number(params.get('look') || 0);
+const yawDeg = Number(params.get('yaw') || 0);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2e5d24);
@@ -45,8 +49,12 @@ const marker = (color, x, z) => {
 marker(0xffd83d, 0, -2.4); // 身前
 marker(0x8a4b2a, 0, 2.4); // 身后（球门侧）
 
-const player = new Player({ team: 'red', isGoalkeeper: keeper, role: keeper ? 'GK' : 'MF', scene });
+const player = new Player({ team: 'red', isGoalkeeper: keeper, role: keeper ? 'GK' : 'MF', scene, index: lookIndex });
 player.facing.set(0, -1);
+if (yawDeg) {
+  const rad = (yawDeg * Math.PI) / 180;
+  player.facing.set(-Math.sin(rad), -Math.cos(rad));
+}
 if (phase > 0) {
   player.anim.type = type;
   player.anim.duration = duration;

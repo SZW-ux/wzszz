@@ -1,9 +1,16 @@
 import * as THREE from 'three';
-import { partTexture, faceTexture, ballTexture } from './textures.js';
+import { partTexture, headTextures, ballTexture } from './textures.js';
 
-const SKIN = 0xf2c79a;
 const SHOE = 0x1d1f26;
-const HAIR = 0x241a12;
+
+// 每个球员一套外观，肤色发型错开，场上 10 个人不会像同一个模子刻出来的
+const LOOKS = [
+  { skin: 0xf2c79a, hair: 0x241a12, style: 'bowl' },
+  { skin: 0xd9a273, hair: 0x1a120a, style: 'crop' },
+  { skin: 0xf7d3ae, hair: 0x3a2412, style: 'part' },
+  { skin: 0xc98b5a, hair: 0x15110d, style: 'buzz' },
+  { skin: 0xe9bd92, hair: 0x2c1c0e, style: 'curly' },
+];
 const CHARGE_SEGMENTS = 8;
 const CHARGE_SEGMENT_STEP = 0.5;
 const CHARGE_OFFSET_X = 1.95;
@@ -34,15 +41,28 @@ function limb(group, { w, h, d, mat, x, y }) {
   return { pivot, mesh };
 }
 
-function faceMaterial() {
-  const key = `face|${SKIN}|${HAIR}`;
+// 头的六个面：+x/-x 是两侧（共用一张侧脸贴图），+y 头顶，-y 皮肤，
+// +z 后脑（模型正面是 -z，所以这里是头发），-z 才是唯一的一张脸
+function headMaterials(look) {
+  const key = `head|${look.skin}|${look.hair}|${look.style}`;
   if (!materialCache.has(key)) {
-    materialCache.set(key, new THREE.MeshLambertMaterial({ map: faceTexture(SKIN, HAIR) }));
+    const tex = headTextures(look.skin, look.hair, look.style);
+    const side = new THREE.MeshLambertMaterial({ map: tex.side });
+    materialCache.set(key, [
+      side,
+      side,
+      new THREE.MeshLambertMaterial({ map: tex.top }),
+      material(look.skin, 'skin'),
+      new THREE.MeshLambertMaterial({ map: tex.back }),
+      new THREE.MeshLambertMaterial({ map: tex.front }),
+    ]);
   }
   return materialCache.get(key);
 }
 
-function buildPlayerMesh(team, isGoalkeeper) {
+function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
+  const skin = look.skin;
+  const hair = look.hair;
   const group = new THREE.Group();
   const isRed = team === 'red';
   const shirt = isRed ? (isGoalkeeper ? 0x2fae5a : 0xf0453a) : (isGoalkeeper ? 0xe8b21c : 0x3f8cf0);
@@ -59,7 +79,7 @@ function buildPlayerMesh(team, isGoalkeeper) {
     const hip = new THREE.Group();
     hip.position.set(x, legH, 0);
     group.add(hip);
-    addBox(hip, 0.36, thighH, 0.36, material(SKIN, 'skin'), 0, -thighH / 2, 0);
+    addBox(hip, 0.36, thighH, 0.36, material(skin, 'skin'), 0, -thighH / 2, 0);
     const knee = new THREE.Group();
     knee.position.set(0, -thighH, 0);
     hip.add(knee);
@@ -89,7 +109,7 @@ function buildPlayerMesh(team, isGoalkeeper) {
     const elbow = new THREE.Group();
     elbow.position.set(0, -upperArmH, 0);
     shoulder.add(elbow);
-    addBox(elbow, 0.24, foreArmH, 0.24, material(SKIN, 'skin'), 0, -foreArmH / 2, 0);
+    addBox(elbow, 0.24, foreArmH, 0.24, material(skin, 'skin'), 0, -foreArmH / 2, 0);
     if (isGoalkeeper) {
       addBox(elbow, 0.38, 0.28, 0.38, material(0xf7f7f2), 0, -foreArmH - 0.06, 0);
     }
@@ -101,19 +121,10 @@ function buildPlayerMesh(team, isGoalkeeper) {
   addBox(group, 0.3, 0.34, 0.46, material(shirt, shirtVariant), -0.53, 1.7, 0);
   addBox(group, 0.3, 0.34, 0.46, material(shirt, shirtVariant), 0.53, 1.7, 0);
 
-  // 大头：四个侧面都画上像素脸（FC 年代的角色永远正对镜头），顶面是头发
-  const headMats = [
-    faceMaterial(),
-    faceMaterial(),
-    material(HAIR),
-    material(SKIN, 'skin'),
-    faceMaterial(),
-    faceMaterial(),
-  ];
-  const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), headMats);
+  // 大头：正面（模型 -z）只有一张脸，两侧是耳廓、后面是后脑勺、顶面是发旋
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), headMaterials(look));
   head.position.set(0, 2.3, 0);
   group.add(head);
-  addBox(group, 0.26, 0.14, 0.26, material(HAIR), 0, 2.84, 0);
 
   // 整体放大一点，让像素小人在场上更醒目
   group.scale.setScalar(1.1);
@@ -169,7 +180,10 @@ export class Player {
     this.pendingKick = null;
     this.scene = scene;
 
-    const parts = buildPlayerMesh(team, isGoalkeeper);
+    // 每名球员一套外观；两队错开取色，同队内也不重样
+    this.look = LOOKS[(index + (team === 'blue' ? 2 : 0)) % LOOKS.length];
+
+    const parts = buildPlayerMesh(team, isGoalkeeper, this.look);
     this.mesh = parts.group;
     this.mesh.rotation.order = 'YXZ';
     this.leftLeg = parts.leftLeg;
@@ -204,7 +218,8 @@ export class Player {
     this.lastSpeed = 0;
     this.gaitLean = 0;
     this.turnLean = 0;
-    this.yaw = team === 'red' ? Math.PI : 0;
+    // 初始朝向与 facing 一致（模型正面是 -z），开局第一帧就不会把后脑勺对着球门
+    this.yaw = team === 'red' ? 0 : Math.PI;
 
     // 人物脚下的像素投影
     this.shadow = new THREE.Mesh(

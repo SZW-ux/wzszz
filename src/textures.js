@@ -84,55 +84,210 @@ export function partTexture(color, variant = 'solid') {
   return texture;
 }
 
-// 正脸：刘海 + 眉毛 + 眼睛 + 嘴，让像素小人有表情
-const faceCache = new Map();
-export function faceTexture(skin = 0xf2c79a, hair = 0x241a12) {
-  const key = `face|${skin}|${hair}`;
-  if (faceCache.has(key)) return faceCache.get(key);
+// ---------------- 头部贴图 ----------------
+// 方块头六个面各用一张不同的贴图：正面画五官，两侧是耳廓与鬓角，后面整片头发，
+// 顶面是发旋，底面是皮肤。转身时看到的是后脑勺，不再是"四面都是脸"。
+const HEAD_STYLES = {
+  bowl: { cap: 9, burn: 7, fringe: [0, 1, 2, 2, 1, 0, 1, 1, 2, 2, 2, 1, 0, 1, 2, 1] },
+  crop: { cap: 7, burn: 4, fringe: [1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1] },
+  part: { cap: 8, burn: 5, fringe: [2, 1, 0, 1, 2, 1, 0, 1, 1, 0, 1, 2, 1, 0, 1, 2] },
+  buzz: { cap: 7, burn: 3, fringe: [0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0] },
+  curly: { cap: 8, burn: 5, fringe: [1, 2, 1, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1] },
+};
 
-  const texture = pixelTexture(32, (ctx, size) => {
-    ctx.fillStyle = adjustColor(skin, 0);
-    ctx.fillRect(0, 0, size, size);
+function styleOf(style) {
+  return HEAD_STYLES[style] || HEAD_STYLES.bowl;
+}
 
-    // 描边
-    ctx.fillStyle = adjustColor(skin, -0.55);
-    ctx.fillRect(0, 0, size, 2);
-    ctx.fillRect(0, size - 2, size, 2);
-    ctx.fillRect(0, 0, 2, size);
-    ctx.fillRect(size - 2, 0, 2, size);
+// 正脸：刘海 + 眉毛 + 眼睛 + 鼻子 + 嘴。五官留出空隙，不糊成一块
+function drawFace(ctx, size, skin, hair, style) {
+  const st = styleOf(style);
+  const cap = st.cap;
+  const mid = size / 2;
 
-    // 刘海：齐额 + 两撮垂到眼角
-    ctx.fillStyle = adjustColor(hair, 0);
-    ctx.fillRect(2, 2, size - 4, 8);
-    ctx.fillRect(2, 10, 4, 4);
-    ctx.fillRect(size - 6, 10, 4, 4);
-    ctx.fillStyle = adjustColor(hair, 0.22);
-    ctx.fillRect(6, 3, 8, 2);
-    ctx.fillRect(18, 3, 6, 2);
+  ctx.fillStyle = adjustColor(skin, 0);
+  ctx.fillRect(0, 0, size, size);
 
-    // 眉毛
-    ctx.fillStyle = adjustColor(hair, -0.25);
-    ctx.fillRect(6, 15, 7, 2);
-    ctx.fillRect(19, 15, 7, 2);
+  // 两颊与下颚压暗，方块头也有体积
+  ctx.fillStyle = adjustColor(skin, -0.12);
+  ctx.fillRect(0, cap, 2, size - cap);
+  ctx.fillRect(size - 2, cap, 2, size - cap);
+  ctx.fillStyle = adjustColor(skin, -0.22);
+  ctx.fillRect(0, size - 2, size, 2);
 
-    // 眼睛：眼白 + 黑瞳 + 高光点
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(6, 18, 7, 6);
-    ctx.fillRect(19, 18, 7, 6);
-    ctx.fillStyle = '#17171a';
-    ctx.fillRect(9, 19, 4, 5);
-    ctx.fillRect(20, 19, 4, 5);
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.fillRect(9, 19, 1, 1);
-    ctx.fillRect(20, 19, 1, 1);
+  // 头发：整块刘海 + 左右对称的锯齿下缘 + 两鬓
+  ctx.fillStyle = adjustColor(hair, 0);
+  ctx.fillRect(0, 0, size, cap);
+  for (let x = 0; x < size; x += 1) {
+    // 每 2 列共用一档，刘海是成绺的，不是一根根 1px 的梳齿
+    const extra = st.fringe[Math.floor(Math.min(x, size - 1 - x) / 2)];
+    if (extra > 0) ctx.fillRect(x, cap, 1, extra);
+  }
+  ctx.fillRect(0, cap, 2, st.burn);
+  ctx.fillRect(size - 2, cap, 2, st.burn);
+  ctx.fillStyle = adjustColor(hair, -0.3);
+  ctx.fillRect(0, 0, size, 1);
+  // 发丝高光：细细几道，别让小人有"白牙"一样的亮点
+  ctx.fillStyle = adjustColor(hair, 0.15);
+  for (let i = 0; i < 2; i += 1) ctx.fillRect(9 + i * 9, 3, 4, 1);
 
-    // 嘴
-    ctx.fillStyle = adjustColor(skin, -0.4);
-    ctx.fillRect(13, 26, 6, 2);
-  });
+  // 刘海在额头上投一层 1px 阴影，头发和皮肤不会糊成一片
+  ctx.fillStyle = 'rgba(0,0,0,0.14)';
+  for (let x = 0; x < size; x += 1) {
+    const extra = st.fringe[Math.floor(Math.min(x, size - 1 - x) / 2)];
+    ctx.fillRect(x, cap + extra, 1, 1);
+  }
 
-  faceCache.set(key, texture);
-  return texture;
+  // 眉毛：外高内低的一道斜线，两段错一格连起来，不会像两道分开的短线
+  ctx.fillStyle = adjustColor(hair, -0.04);
+  ctx.fillRect(5, 13, 4, 1);
+  ctx.fillRect(8, 14, 3, 1);
+  ctx.fillRect(size - 9, 13, 4, 1);
+  ctx.fillRect(size - 11, 14, 3, 1);
+
+  // 眼睛：眼白 + 瞳孔 + 高光。眼白别太大，不然像戴了副眼镜
+  const eyeW = 7;
+  const eyeY = 17;
+  const eyeL = 5;
+  const eyeR = size - 5 - eyeW;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(eyeL, eyeY, eyeW, 4);
+  ctx.fillRect(eyeR, eyeY, eyeW, 4);
+  ctx.fillStyle = '#1b1a1f';
+  ctx.fillRect(eyeL + 2, eyeY + 1, 3, 3);
+  ctx.fillRect(eyeR + 2, eyeY + 1, 3, 3);
+  // 瞳孔保持实心：点一格高光会把它变成"0"字环，反而不像眼睛
+
+
+  // 鼻子：一道很窄的鼻影加一个小鼻头，别做成贴上去的方块
+  ctx.fillStyle = adjustColor(skin, -0.22);
+  ctx.fillRect(mid - 1, 21, 1, 3);
+  ctx.fillStyle = adjustColor(skin, -0.34);
+  ctx.fillRect(mid, 23, 2, 1);
+
+  // 嘴：紧抿的一条线，短一点才不像胡子
+  ctx.fillStyle = adjustColor(skin, -0.5);
+  ctx.fillRect(mid - 3, 26, 6, 1);
+  ctx.fillStyle = adjustColor(skin, -0.24);
+  ctx.fillRect(mid - 2, 27, 4, 1);
+
+}
+
+// 侧脸：头发盖住头顶、两鬓垂到耳前，中间一只清楚的耳朵
+function drawSide(ctx, size, skin, hair, style) {
+  const st = styleOf(style);
+  const cap = st.cap + 1;
+  const nape = size - 12 - Math.min(6, st.burn);
+
+  ctx.fillStyle = adjustColor(skin, 0);
+  ctx.fillRect(0, 0, size, size);
+  // 侧面比正面略暗，光从正面偏上打过来
+  ctx.fillStyle = adjustColor(skin, -0.1);
+  ctx.fillRect(0, cap, size, size - cap);
+
+  // 头发：整块盖住头顶，两端顺着耳前耳后垂下来（左右镜像都成立）
+  ctx.fillStyle = adjustColor(hair, 0);
+  ctx.fillRect(0, 0, size, cap);
+  for (let i = 0; i < Math.max(4, st.burn); i += 1) {
+    const w = i < 2 ? 4 : i < 4 ? 3 : 2;
+    ctx.fillRect(0, cap + i, w, 1);
+    ctx.fillRect(size - w, cap + i, w, 1);
+  }
+  ctx.fillStyle = adjustColor(hair, -0.3);
+  ctx.fillRect(0, 0, size, 1);
+  ctx.fillStyle = adjustColor(hair, 0.15);
+  for (let i = 0; i < 2; i += 1) ctx.fillRect(9 + i * 9, 3, 4, 1);
+
+  // 耳朵：只做一层很淡的轮廓和耳窝，低对比才不会变成脸上的一个"符号"
+  ctx.fillStyle = adjustColor(skin, -0.11);
+  ctx.fillRect(14, 15, 4, 1);
+  ctx.fillRect(13, 16, 6, 5);
+  ctx.fillRect(14, 21, 4, 1);
+  ctx.fillStyle = adjustColor(skin, -0.05);
+  ctx.fillRect(14, 16, 4, 4);
+  ctx.fillStyle = adjustColor(skin, -0.19);
+  ctx.fillRect(16, 17, 1, 3);
+
+  // 颧骨到下颌的过渡
+  ctx.fillStyle = adjustColor(skin, -0.16);
+  ctx.fillRect(0, nape + 6, size, 4);
+  ctx.fillStyle = adjustColor(skin, -0.24);
+  ctx.fillRect(0, size - 2, size, 2);
+}
+
+// 后脑：整片头发一直盖到脖颈，发丝是竖着往下走的
+function drawBack(ctx, size, skin, hair, style) {
+  const st = styleOf(style);
+  const nape = size - 6 - Math.min(3, Math.max(0, st.burn - 4));
+
+  ctx.fillStyle = adjustColor(skin, 0);
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = adjustColor(hair, 0);
+  ctx.fillRect(0, 0, size, nape);
+
+  // 8 段很淡的明暗过渡，模拟头顶受光往下渐暗，避免出现明显的横条纹
+  for (let i = 0; i < 8; i += 1) {
+    ctx.fillStyle = adjustColor(hair, 0.07 - i * 0.02);
+    ctx.fillRect(0, Math.floor((i * nape) / 8), size, Math.ceil(nape / 8));
+  }
+  // 发脚只留 1px 的参差，不要像梳子
+  for (let x = 0; x < size; x += 1) {
+    if (x % 4 === 0) ctx.fillRect(x, nape, 1, 1);
+  }
+  ctx.fillStyle = adjustColor(hair, -0.32);
+  ctx.fillRect(0, 0, size, 1);
+
+  // 后颈整体压暗，发际线再补一道投影
+  ctx.fillStyle = adjustColor(skin, -0.2);
+  ctx.fillRect(0, nape, size, size - nape);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillRect(0, nape, size, 1);
+  ctx.fillStyle = adjustColor(skin, -0.34);
+  ctx.fillRect(0, size - 2, size, 2);
+}
+
+// 头顶：斜俯视镜头下这块面积最大，所以只做很淡的明暗，不画任何图案
+// （在 20-30px 的屏幕上，任何有形状的细节都会变成一个"符号"）
+function drawTop(ctx, size, hair) {
+  ctx.fillStyle = adjustColor(hair, 0);
+  ctx.fillRect(0, 0, size, size);
+  // 四周一圈略深，头顶不是一张平贴片
+  ctx.fillStyle = adjustColor(hair, -0.3);
+  ctx.fillRect(0, 0, size, 2);
+  ctx.fillRect(0, size - 2, size, 2);
+  ctx.fillRect(0, 0, 2, size);
+  ctx.fillRect(size - 2, 0, 2, size);
+  ctx.fillStyle = adjustColor(hair, -0.12);
+  ctx.fillRect(2, 2, size - 4, 2);
+  ctx.fillRect(2, size - 4, size - 4, 2);
+  ctx.fillRect(2, 2, 2, size - 4);
+  ctx.fillRect(size - 4, 2, 2, size - 4);
+
+  // 顶部受光：中间一大片极淡的提亮，边缘自然过渡
+  ctx.fillStyle = adjustColor(hair, 0.07);
+  ctx.fillRect(6, 6, size - 12, size - 12);
+  ctx.fillStyle = adjustColor(hair, 0.06);
+  ctx.fillRect(9, 9, size - 18, size - 18);
+}
+
+const headCache = new Map();
+
+/**
+ * 一颗头的四张可选贴图：front（正脸）/ side（左右侧共用）/ back（后脑）/ top（头顶）。
+ * style 决定刘海形状，只有正脸和两侧需要它。
+ */
+export function headTextures(skin = 0xf2c79a, hair = 0x241a12, style = 'bowl') {
+  const key = `${skin}|${hair}|${style}`;
+  if (headCache.has(key)) return headCache.get(key);
+
+  const pack = {
+    front: pixelTexture(32, (ctx, size) => drawFace(ctx, size, skin, hair, style)),
+    side: pixelTexture(32, (ctx, size) => drawSide(ctx, size, skin, hair, style)),
+    back: pixelTexture(32, (ctx, size) => drawBack(ctx, size, skin, hair, style)),
+    top: pixelTexture(32, (ctx, size) => drawTop(ctx, size, hair)),
+  };
+  headCache.set(key, pack);
+  return pack;
 }
 
 // 草坪：上下两色交替，配上 RepeatWrapping 就是经典的割草条纹
