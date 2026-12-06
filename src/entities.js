@@ -895,6 +895,7 @@ export class Player {
 export class Ball {
   constructor(scene) {
     this.pos = new THREE.Vector2(0, 0);
+    this.prevPos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
     this.y = 0.5;
     this.vy = 0;
@@ -903,6 +904,8 @@ export class Ball {
     this.lastTouchPlayer = null;
     // 被门将抱在手里时指向门将，跳过常规物理
     this.holder = null;
+    // 定位球摆好、等玩家开球期间，球定在原地不受物理与碰撞影响
+    this.frozen = false;
 
     this.mesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 1.15, 1.15),
@@ -929,6 +932,7 @@ export class Ball {
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
     this.holder = null;
+    this.frozen = false;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
@@ -948,8 +952,25 @@ export class Ball {
       return;
     }
 
+    if (this.frozen) {
+      // 定位球未开出：球钉在原地，只同步网格
+      this.vel.set(0, 0);
+      this.vy = 0;
+      this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+      this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
+      this.shadow.scale.setScalar(1);
+      this.shadow.material.opacity = 0.3;
+      return;
+    }
+
+    // 记录上一帧位置，供高速球做扫掠碰撞，避免穿过球员
+    this.prevPos.copy(this.pos);
     this.pos.addScaledVector(this.vel, dt);
-    this.vel.multiplyScalar(Math.exp(-1.35 * dt));
+    // 地面滚动阻力 + 轻微空气阻力：快球衝得远、慢球很快停住
+    const speed = this.vel.length();
+    const decay = this.y > 0.9 ? 0.28 : 0.72;
+    this.vel.multiplyScalar(Math.exp(-decay * dt));
+    if (speed < 1.2 && this.y <= 0.6) this.vel.set(0, 0);
 
     this.vy -= 20 * dt;
     this.y += this.vy * dt;
