@@ -58,15 +58,30 @@ if (phase > 0) {
 
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 200);
 if (view === 'top') {
-  camera.position.set(0, 16, 8);
+  camera.position.set(0, 12, 5.5);
 } else if (view === 'front') {
-  camera.position.set(0, 4.4, -11);
+  camera.position.set(0, 3.2, -8);
 } else {
-  camera.position.set(11, 4.6, 2.5);
+  camera.position.set(7.6, 3.4, 1.7);
 }
 camera.lookAt(0, 1.7, 0);
 
-player.update(0, 0);
+// 姿态是混合出来的，需要多跑几帧才会收敛到目标；同时锁住动作进度
+const move = Number(params.get('move') || 0);
+const simTime = Number(params.get('t') || 0);
+if (move > 0) player.vel.set(0, -player.speed * Math.min(move, 1.3));
+const lockedTimer = player.anim.timer;
+if (type === 'tackle') {
+  player.tackleDir.set(0, -1);
+}
+for (let i = 0; i < 120; i += 1) {
+  player.anim.timer = lockedTimer;
+  player.animSwitch = 0;
+  if (type === 'tackle') player.tackleTimer = 0.4;
+  player.pos.set(0, 0);
+  player.update(1 / 120, simTime + i / 120);
+}
+player.pos.set(0, 0);
 
 // 可选：手动覆盖手臂角度，便于调参（pitchL,rollL,pitchR,rollR）
 const arms = params.get('arms');
