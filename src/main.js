@@ -11,6 +11,10 @@ const startScreen = document.getElementById('start-screen');
 const resultScreen = document.getElementById('result-screen');
 const resultTitle = document.getElementById('result-title');
 const resultText = document.getElementById('result-text');
+const chargeEl = document.getElementById('charge');
+const chargeFill = document.getElementById('charge-fill');
+const chargeLabel = document.getElementById('charge-label');
+const chargeValue = document.getElementById('charge-value');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x2e5d24);
@@ -65,6 +69,33 @@ let humanCallTimer = 0;
 let restartState = null;
 const clock = new THREE.Clock();
 
+const CHARGE_KEYS = { KeyJ: 'pass', KeyK: 'shoot', Space: 'shoot', KeyU: 'loftpass', KeyI: 'loftshot' };
+const CHARGE_LABELS = { pass: '传球蓄力', shoot: '射门蓄力', loftpass: '高空挑传蓄力', loftshot: '挑射蓄力' };
+const CHARGE_MAX = 1.1;
+let chargeKey = null;
+let chargeTime = 0;
+
+function setChargeUI() {
+  const percent = Math.round(Math.min(1, chargeTime / CHARGE_MAX) * 100);
+  chargeEl.classList.remove('hidden');
+  chargeFill.style.width = `${percent}%`;
+  chargeValue.textContent = `${percent}%`;
+  chargeLabel.textContent = CHARGE_LABELS[CHARGE_KEYS[chargeKey]] || '蓄力';
+  chargeFill.style.background = percent < 50 ? '#6ee06e' : percent < 85 ? '#f0c419' : '#ff5b4d';
+  chargeEl.classList.toggle('full', percent >= 99);
+}
+
+function hideChargeUI() {
+  chargeEl.classList.add('hidden');
+  chargeEl.classList.remove('full');
+}
+
+function resetCharge() {
+  chargeKey = null;
+  chargeTime = 0;
+  hideChargeUI();
+}
+
 function showToast(text, duration = 1400) {
   toastEl.textContent = text;
   toastEl.classList.remove('hidden');
@@ -81,6 +112,7 @@ function setControlled(player) {
   human = player;
   humanCallTimer = 0;
   human.calling = false;
+  resetCharge();
 }
 
 function autoSelectCarrier() {
@@ -117,6 +149,8 @@ function resetMatch() {
     player.possessionRing.visible = false;
   }
   setControlled(players[0]);
+  resetCharge();
+  input.clearReleases();
   restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
@@ -127,6 +161,7 @@ function resetMatch() {
 
 function endMatch(winner) {
   state = 'finished';
+  resetCharge();
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
   if (winner === 'red') {
@@ -140,6 +175,82 @@ function endMatch(winner) {
 
 document.getElementById('start-button').addEventListener('click', resetMatch);
 document.getElementById('restart-button').addEventListener('click', resetMatch);
+
+function releaseKick(key, duration) {
+  const action = CHARGE_KEYS[key];
+  if (!action) return;
+
+  const p = THREE.MathUtils.clamp((duration - 0.05) / CHARGE_MAX, 0, 1);
+  const percent = Math.round(p * 100);
+  const mates = players.filter((player) => player.team === 'red' && player !== human);
+  mates.sort((a, b) => {
+    const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
+    const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
+    return aScore - bScore;
+  });
+
+  if (action === 'pass' && mates[0]) {
+    const mate = mates[0];
+    kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 17 + p * 20, 'red', human, 'pass');
+    human.kickCooldown = 0.4 + p * 0.25;
+    showToast(`传球 ${percent}%`, 700);
+  } else if (action === 'loftpass') {
+    const forward = [...mates].sort((a, b) => a.pos.y - b.pos.y)[0];
+    const targetX = forward ? forward.pos.x + forward.vel.x * 0.6 : THREE.MathUtils.clamp(human.pos.x * 0.3, -10, 10);
+    const targetZ = forward ? forward.pos.y + forward.vel.y * 0.6 : -FIELD.halfLength * 0.6;
+    kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, 19 + p * 21, 'red', human, 'pass', 0.9);
+    human.kickCooldown = 0.55 + p * 0.25;
+    showToast(`高空挑传 ${percent}%`, 850);
+  } else if (action === 'shoot') {
+    kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 30 + p * 18, 'red', human, 'shoot');
+    human.kickCooldown = 0.7 + p * 0.35;
+    showToast(`射门 ${percent}%`, 700);
+  } else if (action === 'loftshot') {
+    kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 27 + p * 19, 'red', human, 'shoot', 0.7);
+    human.kickCooldown = 0.8 + p * 0.35;
+    showToast(`挑射 ${percent}%`, 850);
+  }
+
+  resetCharge();
+}
+
+function updateCharge(dt, canCharge) {
+  // 先处理松键：正在蓄力就按蓄力时长出脚，快速点击也能直接出球
+  for (const key of Object.keys(CHARGE_KEYS)) {
+    const duration = input.consumeRelease(key);
+    if (duration <= 0) continue;
+    if (!canCharge) continue;
+    if (chargeKey === key) {
+      releaseKick(key, Math.max(chargeTime, duration));
+    } else if (!chargeKey) {
+      releaseKick(key, duration);
+    }
+  }
+
+  // 丢球或按键丢失时取消蓄力
+  if (chargeKey && (!canCharge || !input.isDown(chargeKey))) {
+    resetCharge();
+  }
+
+  if (!chargeKey && canCharge) {
+    for (const key of Object.keys(CHARGE_KEYS)) {
+      if (input.isDown(key)) {
+        chargeKey = key;
+        chargeTime = 0;
+        break;
+      }
+    }
+  }
+
+  if (chargeKey) {
+    chargeTime = Math.min(chargeTime + dt, CHARGE_MAX);
+    setChargeUI();
+    // 蓄力时放慢脚步，站稳再出脚
+    human.vel.multiplyScalar(1 - Math.min(1, dt * 3));
+  } else {
+    hideChargeUI();
+  }
+}
 
 function updateHuman(dt) {
   if (human.tackleTimer > 0) {
@@ -195,40 +306,10 @@ function updateHuman(dt) {
     humanCallTimer = 0;
     human.calling = false;
   }
-  if (nearBall && groundBall && human.kickCooldown <= 0) {
-    const mates = players.filter((player) => player.team === 'red' && player !== human);
-    mates.sort((a, b) => {
-      const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
-      const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
-      return aScore - bScore;
-    });
-    if (input.consume('KeyJ')) {
-      const mate = mates[0];
-      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 17, 'red', human, 'pass');
-      human.kickCooldown = 0.45;
-      showToast('传球！', 700);
-    }
-    if (input.consume('KeyU')) {
-      // 高空挑传：优先找更靠前的队友，越过对方防线
-      const forward = [...mates].sort((a, b) => a.pos.y - b.pos.y)[0];
-      const targetX = forward ? forward.pos.x + forward.vel.x * 0.6 : THREE.MathUtils.clamp(human.pos.x * 0.3, -10, 10);
-      const targetZ = forward ? forward.pos.y + forward.vel.y * 0.6 : -FIELD.halfLength * 0.6;
-      const distance = Math.hypot(targetX - human.pos.x, targetZ - human.pos.y);
-      kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, THREE.MathUtils.clamp(15 + distance * 0.5, 17, 28), 'red', human, 'pass', 0.9);
-      human.kickCooldown = 0.65;
-      showToast('高空挑传！', 900);
-    }
-    if (input.consume('KeyK') || input.consume('Space')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 30, 'red', human, 'shoot');
-      human.kickCooldown = 0.8;
-      showToast('射门！', 700);
-    }
-    if (input.consume('KeyI')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 27, 'red', human, 'shoot', 0.7);
-      human.kickCooldown = 0.9;
-      showToast('挑射！', 900);
-    }
-  }
+  // 传球 / 射门长按蓄力，松开按力度出脚（判定范围稍宽，避免带球时误取消）
+  const canCharge =
+    human.pos.distanceTo(ball.pos) < 2.8 && groundBall && human.kickCooldown <= 0 && human.tackleTimer <= 0;
+  updateCharge(dt, canCharge);
 }
 
 function handleBallContact() {
@@ -326,6 +407,8 @@ function handleTackles() {
 }
 
 function beginRestart(type, team, x, z) {
+  resetCharge();
+  input.clearReleases();
   let candidates = players.filter((player) => player.team === team);
   if (type === 'goalkick') {
     candidates = candidates.filter((player) => player.isGoalkeeper);

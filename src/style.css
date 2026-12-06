@@ -70,6 +70,60 @@ html, body {
   z-index: 10;
 }
 
+.charge {
+  position: fixed;
+  bottom: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 320px;
+  padding: 8px 12px 10px;
+  background: rgba(20, 20, 20, 0.86);
+  border: 3px solid #0e0e0e;
+  box-shadow: inset 0 0 0 2px #4a4a4a, 0 4px 0 rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.charge-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.charge-track {
+  position: relative;
+  height: 18px;
+  background: #101010;
+  border: 2px solid #000;
+  box-shadow: inset 0 0 0 1px #3a3a3a;
+  overflow: hidden;
+}
+
+.charge-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 22px, rgba(255, 255, 255, 0.09) 22px 24px);
+}
+
+.charge-fill {
+  height: 100%;
+  width: 0%;
+  background: #6ee06e;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.35);
+}
+
+.charge.full .charge-fill { animation: charge-pulse 0.28s steps(2, end) infinite; }
+
+@keyframes charge-pulse {
+  0% { filter: brightness(1); }
+  100% { filter: brightness(1.45); }
+}
+
 .overlay {
   position: fixed;
   inset: 0;
