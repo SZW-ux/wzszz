@@ -54,7 +54,7 @@ blueFormation.forEach(([x, z, isGoalkeeper, role], index) => {
   players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, scene }));
 });
 
-const human = players[0];
+let human = players[0];
 const ball = new Ball(scene);
 const input = createInput();
 
@@ -71,6 +71,29 @@ function showToast(text, duration = 1400) {
   toastTimer = duration;
 }
 
+function setControlled(player) {
+  if (human) {
+    human.tackleTimer = 0;
+    human.calling = false;
+  }
+  for (const item of players) item.isHuman = false;
+  player.isHuman = true;
+  human = player;
+  humanCallTimer = 0;
+  human.calling = false;
+}
+
+function switchPlayer(step) {
+  const squad = players.filter((player) => player.team === 'red' && !player.isGoalkeeper);
+  if (squad.length === 0) return;
+  const current = squad.indexOf(human);
+  const next = squad[(current + step + squad.length) % squad.length];
+  if (next === human) return;
+  setControlled(next);
+  const roleNames = { ST: '前锋', MF: '中场', DF: '后卫', GK: '门将' };
+  showToast(`切换控制：${roleNames[next.role] || next.role}`, 900);
+}
+
 function resetMatch() {
   redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
   blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
@@ -81,7 +104,7 @@ function resetMatch() {
     player.tackleCooldown = 0;
     player.calling = false;
   }
-  humanCallTimer = 0;
+  setControlled(players[0]);
   restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
@@ -289,6 +312,7 @@ function animate() {
       for (const player of players) player.vel.set(0, 0);
       if (restartState.timer <= 0) completeRestart();
     } else {
+      if (input.consume('Tab')) switchPlayer(1);
       updateHuman(dt);
       updateAI(players, ball, dt);
 

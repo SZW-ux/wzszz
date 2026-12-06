@@ -65,32 +65,29 @@ export class Player {
     this.leftArm = parts.leftArm;
     this.rightArm = parts.rightArm;
 
-    if (isHuman) {
-      this.marker = new THREE.Group();
-      const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffd83d });
-      this.markerMaterial = markerMaterial;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.14, 4, 12), markerMaterial);
-      ring.rotation.x = Math.PI / 2;
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.8, 4), markerMaterial);
-      arrow.rotation.x = Math.PI;
-      arrow.position.y = 0.75;
-      this.marker.add(ring, arrow);
-      this.marker.position.y = 4.3;
-      this.mesh.add(this.marker);
-    }
+    this.marker = new THREE.Group();
+    const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffd83d });
+    this.markerMaterial = markerMaterial;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.14, 4, 12), markerMaterial);
+    ring.rotation.x = Math.PI / 2;
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.8, 4), markerMaterial);
+    arrow.rotation.x = Math.PI;
+    arrow.position.y = 0.75;
+    this.marker.add(ring, arrow);
+    this.marker.position.y = 4.3;
+    this.marker.visible = isHuman;
+    this.mesh.add(this.marker);
 
-    if (!isHuman) {
-      this.callMarker = new THREE.Group();
-      const callMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe8ff });
-      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), callMaterial);
-      stem.position.y = 0.35;
-      const dot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), callMaterial);
-      dot.position.y = 0.75;
-      this.callMarker.add(stem, dot);
-      this.callMarker.position.y = 3.9;
-      this.callMarker.visible = false;
-      this.mesh.add(this.callMarker);
-    }
+    this.callMarker = new THREE.Group();
+    const callMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe8ff });
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), callMaterial);
+    stem.position.y = 0.35;
+    const dot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), callMaterial);
+    dot.position.y = 0.75;
+    this.callMarker.add(stem, dot);
+    this.callMarker.position.y = 3.9;
+    this.callMarker.visible = false;
+    this.mesh.add(this.callMarker);
 
     scene.add(this.mesh);
   }
@@ -117,15 +114,16 @@ export class Player {
     this.leftArm.rotation.x = -swing * 0.8;
     this.rightArm.rotation.x = swing * 0.8;
 
-    if (this.marker) {
+    this.marker.visible = this.isHuman;
+    if (this.marker.visible) {
       this.marker.position.y = 4.3 + Math.sin(time * (this.calling ? 9 : 5)) * 0.15;
       this.marker.rotation.y += dt * 2;
       this.markerMaterial.color.setHex(this.calling ? 0x7fe8ff : 0xffd83d);
     }
 
-    if (this.callMarker) {
-      this.callMarker.visible = this.calling;
-      if (this.calling) this.callMarker.position.y = 3.9 + Math.sin(time * 8) * 0.12;
+    this.callMarker.visible = !this.isHuman && this.calling;
+    if (this.callMarker.visible) {
+      this.callMarker.position.y = 3.9 + Math.sin(time * 8) * 0.12;
     }
 
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
