@@ -111,6 +111,8 @@ function resetMatch() {
     player.tackleTimer = 0;
     player.tackleCooldown = 0;
     player.calling = false;
+    player.dribbling = false;
+    player.hasBall = false;
   }
   setControlled(players[0]);
   restartState = null;
@@ -166,6 +168,20 @@ function updateHuman(dt) {
   }
 
   const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
+  // 带球：把球稳稳护在脚前，随移动方向滚动
+  if (nearBall && human.kickCooldown <= 0 && human.tackleTimer <= 0 && ball.y < 1.2 && ball.vel.length() < 20) {
+    const speed = human.vel.length();
+    if (speed > 1) {
+      ball.pos.x = human.pos.x + (human.vel.x / speed) * 1.35;
+      ball.pos.y = human.pos.y + (human.vel.y / speed) * 1.35;
+      ball.vel.set(human.vel.x * 0.96, human.vel.y * 0.96);
+      ball.y = 0.5;
+      ball.vy = 0;
+      ball.lastTouchTeam = 'red';
+      ball.lastTouchPlayer = human;
+      human.dribbling = true;
+    }
+  }
   if (nearBall) human.dribbling = true;
   if (!nearBall && input.consume('KeyJ')) {
     humanCallTimer = 1.4;
@@ -319,7 +335,15 @@ function animate() {
   elapsed += dt;
 
   if (state === 'playing') {
-    for (const player of players) player.dribbling = false;
+    for (const player of players) {
+      player.dribbling = false;
+      player.hasBall = false;
+    }
+    const owner = ball.lastTouchPlayer;
+    if (owner && owner.pos.distanceTo(ball.pos) < 2.5 && ball.vel.length() < 26) {
+      owner.hasBall = true;
+      owner.dribbling = true;
+    }
     autoSelectCarrier();
     if (restartState) {
       restartState.timer -= dt;

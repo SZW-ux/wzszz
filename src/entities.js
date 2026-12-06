@@ -58,7 +58,9 @@ export class Player {
     this.tackleDir = new THREE.Vector2();
     this.calling = false;
     this.dribbling = false;
+    this.hasBall = false;
     this.anim = { type: 'idle', timer: 0, duration: 0, side: 1 };
+    this.scene = scene;
 
     const parts = buildPlayerMesh(team, isGoalkeeper);
     this.mesh = parts.group;
@@ -90,6 +92,37 @@ export class Player {
     this.callMarker.position.y = 3.9;
     this.callMarker.visible = false;
     this.mesh.add(this.callMarker);
+
+    // 持球光圈：像素方块环 + 淡淡的光晕，跟随脚下位置
+    this.possessionRing = new THREE.Group();
+    const ringColor = team === 'red' ? 0xffd83d : 0x7fe8ff;
+    this.ringMaterial = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    const blockGeometry = new THREE.BoxGeometry(0.34, 0.1, 0.46);
+    for (let i = 0; i < 12; i += 1) {
+      const angle = (i / 12) * Math.PI * 2;
+      const block = new THREE.Mesh(blockGeometry, this.ringMaterial);
+      block.position.set(Math.cos(angle) * 1.2, 0.07, Math.sin(angle) * 1.2);
+      block.rotation.y = -angle;
+      this.possessionRing.add(block);
+    }
+    this.ringGlowMaterial = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(1.2, 12), this.ringGlowMaterial);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.y = 0.03;
+    this.possessionRing.add(glow);
+    this.possessionRing.visible = false;
+    scene.add(this.possessionRing);
 
     scene.add(this.mesh);
   }
@@ -130,10 +163,14 @@ export class Player {
     let rightArmRoll = 0;
 
     if (this.dribbling && active === 'idle') {
-      bodyY = Math.sin(time * 18) * 0.05;
-      leftLeg = swing * 0.7;
-      rightLeg = -swing * 0.7;
-      bodyRoll = -this.facing.x * 0.05;
+      // 带球：重心压低，两脚快速交替轻触球，身体随节奏小幅摆动
+      const tap = Math.sin(time * 12);
+      bodyY = -0.06 + Math.abs(tap) * 0.05;
+      bodyRoll = Math.sin(time * 6) * 0.09 - this.facing.x * 0.04;
+      leftLeg = -0.55 * Math.max(0, tap);
+      rightLeg = -0.55 * Math.max(0, -tap);
+      leftArm = 0.3 * tap;
+      rightArm = -0.3 * tap;
     }
 
     if (active === 'pass') {
@@ -185,6 +222,16 @@ export class Player {
     this.callMarker.visible = !this.isHuman && this.calling;
     if (this.callMarker.visible) {
       this.callMarker.position.y = 3.9 + Math.sin(time * 8) * 0.12;
+    }
+
+    this.possessionRing.visible = this.hasBall && this.tackleTimer <= 0;
+    if (this.possessionRing.visible) {
+      this.possessionRing.position.set(this.pos.x, 0, this.pos.y);
+      this.possessionRing.rotation.y = time * 0.9;
+      const pulse = Math.sin(time * 7);
+      this.possessionRing.scale.setScalar(0.94 + pulse * 0.08);
+      this.ringMaterial.opacity = 0.76 + pulse * 0.16;
+      this.ringGlowMaterial.opacity = 0.13 + pulse * 0.05;
     }
 
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
