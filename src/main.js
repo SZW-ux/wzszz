@@ -113,6 +113,8 @@ function resetMatch() {
     player.calling = false;
     player.dribbling = false;
     player.hasBall = false;
+    player.kickFlash.visible = false;
+    player.possessionRing.visible = false;
   }
   setControlled(players[0]);
   restartState = null;

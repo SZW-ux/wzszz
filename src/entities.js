@@ -124,6 +124,24 @@ export class Player {
     this.possessionRing.visible = false;
     scene.add(this.possessionRing);
 
+    // 射门击球瞬间的方块火花
+    this.kickFlash = new THREE.Group();
+    this.flashMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const flashGeometry = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    for (let i = 0; i < 5; i += 1) {
+      const angle = (i / 5) * Math.PI * 2;
+      const spark = new THREE.Mesh(flashGeometry, this.flashMaterial);
+      spark.position.set(Math.cos(angle) * 0.7, 0.3 + (i % 2) * 0.45, Math.sin(angle) * 0.7);
+      this.kickFlash.add(spark);
+    }
+    this.kickFlash.visible = false;
+    scene.add(this.kickFlash);
+
     scene.add(this.mesh);
   }
 
@@ -180,11 +198,34 @@ export class Player {
       rightArm = -0.6 * pulse;
       bodyRoll = -0.12 * pulse;
     } else if (active === 'shoot') {
-      rightLeg = -1.6 * pulse;
-      leftLeg = 0.6 * pulse;
-      leftArm = 0.7 * pulse;
-      rightArm = -0.9 * pulse;
-      bodyRoll = -0.22 * pulse;
+      // 射门：抬腿后摆蓄力 → 快速前摆击球 → 随势送腿收势
+      const ease = (t) => t * t * (3 - 2 * t);
+      const blend = THREE.MathUtils.lerp;
+      if (phase < 0.3) {
+        const t = ease(phase / 0.3);
+        rightLeg = blend(0, 1.1, t);
+        leftLeg = blend(0, -0.25, t);
+        bodyRoll = blend(0, 0.18, t);
+        bodyY = -0.05 * t;
+        leftArm = blend(0, -0.45, t);
+        rightArm = blend(0, 0.55, t);
+      } else if (phase < 0.58) {
+        const t = ease((phase - 0.3) / 0.28);
+        rightLeg = blend(1.1, -1.9, t);
+        leftLeg = blend(-0.25, 0.7, t);
+        bodyRoll = blend(0.18, -0.4, t);
+        bodyY = blend(-0.05, -0.15, t);
+        leftArm = blend(-0.45, 1, t);
+        rightArm = blend(0.55, -1.1, t);
+      } else {
+        const t = ease((phase - 0.58) / 0.42);
+        rightLeg = blend(-1.9, -0.55, t);
+        leftLeg = blend(0.7, 0.1, t);
+        bodyRoll = blend(-0.4, 0, t);
+        bodyY = blend(-0.15, 0, t);
+        leftArm = blend(1, 0, t);
+        rightArm = blend(-1.1, 0, t);
+      }
     } else if (active === 'save') {
       bodyRoll = this.anim.side * 1.25 * pulse;
       bodyY = -0.5 * pulse;
@@ -232,6 +273,19 @@ export class Player {
       this.possessionRing.scale.setScalar(0.94 + pulse * 0.08);
       this.ringMaterial.opacity = 0.76 + pulse * 0.16;
       this.ringGlowMaterial.opacity = 0.13 + pulse * 0.05;
+    }
+
+    this.kickFlash.visible = active === 'shoot' && phase >= 0.29 && phase < 0.52;
+    if (this.kickFlash.visible) {
+      const burst = (phase - 0.29) / 0.23;
+      this.kickFlash.position.set(
+        this.pos.x + this.facing.x * 1.35,
+        0.35,
+        this.pos.y + this.facing.y * 1.35
+      );
+      this.kickFlash.rotation.y = time * 9;
+      this.kickFlash.scale.setScalar(0.6 + burst * 1.1);
+      this.flashMaterial.opacity = 0.9 * (1 - burst);
     }
 
     if (this.kickCooldown > 0) this.kickCooldown -= dt;

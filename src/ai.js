@@ -34,7 +34,7 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
     ball.lastTouchTeam = team;
     ball.lastTouchPlayer = null;
   }
-  if (player) player.playAnimation(type, type === 'shoot' ? 0.45 : 0.3);
+  if (player) player.playAnimation(type, type === 'shoot' ? 0.6 : 0.3);
 }
 
 export function startTackle(player, targetX, targetZ) {
