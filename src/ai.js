@@ -75,9 +75,21 @@ function processPendingKicks(players, ball, dt) {
 
     player.pendingKick = null;
     player.charge.active = false;
+    // 门将出球：球一直抱在手里，到出手这一刻才松手
+    if (kick.fromKeeper) {
+      ball.holder = null;
+      player.holdingBall = false;
+    }
     // 蓄力途中被断球就不出脚，避免球瞬移
     if (dist(player.pos, ball.pos) < 3.4 && ball.y < 2.4) {
       kickBall(kick.ball, player.pos.x, player.pos.y, kick.toX, kick.toZ, kick.power, kick.team, player, kick.type, kick.loft);
+      if (kick.fromKeeper) {
+        // 手抛从手里出手；刚开出的球带一段保护期，对方不能直接抢断
+        if (kick.handRelease) ball.y = 1.15;
+        ball.shield(kick.team, kick.handRelease ? 1.0 : 0.7, kick.handRelease ? 10 : 9);
+        player.catchCooldown = Math.max(player.catchCooldown, 0.9);
+        player.kickCooldown = Math.max(player.kickCooldown, 0.6);
+      }
     }
   }
 }
@@ -193,20 +205,20 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
       return;
     }
     const mate = findPassTarget(player, team, allPlayers, dir);
-    ball.holder = null;
-    player.holdingBall = false;
-    player.catchCooldown = 1.1;
-    ball.pos.set(player.pos.x + player.facing.x * 1.1, player.pos.y + player.facing.y * 1.1);
-    ball.y = 0.5;
-    ball.vy = 0;
-    if (mate) {
-      const distance = dist(player.pos, mate.pos);
-      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(18 + distance * 0.95, 20, 48), team, 'throw');
-    } else {
-      aiKick(ball, player, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 34, team, 'throw');
+    const mateDistance = mate ? dist(player.pos, mate.pos) : Infinity;
+    // 近处有队友就手抛球找脚下，没有就把球大脚踢向前场
+    const shortThrow = !!mate && mateDistance < 22;
+    const targetX = shortThrow ? mate.pos.x + mate.vel.x * 0.35 : clamp(player.pos.x * 0.25, -8, 8);
+    const targetZ = shortThrow ? mate.pos.y + mate.vel.y * 0.35 : dir * 20;
+    const power = shortThrow ? clamp(16 + mateDistance * 1.5, 22, 42) : 56;
+    const loft = shortThrow ? 0.34 : 0.72;
+    const type = shortThrow ? 'throw' : 'shoot';
+    // 球先留在手里完成蓄力动作，pendingKick 到点才真正出手
+    if (aiKick(ball, player, targetX, targetZ, power, team, type, loft)) {
+      player.pendingKick.fromKeeper = true;
+      player.pendingKick.handRelease = shortThrow;
+      setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
     }
-    player.kickCooldown = 1.2;
-    setIntent(player, 'recover', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.6);
     return;
   }
 
@@ -400,7 +412,9 @@ function planSupport(player, team, allPlayers, carrier, dir) {
 }
 
 function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarrier) {
-  if (isChaser) {
+  // 门将把球抱在手里时不去贴抢：碰不到球，也免得全队围在门前
+  const keeperHolding = !!ball.holder && ball.holder.isGoalkeeper;
+  if (isChaser && !keeperHolding) {
     const distance = dist(player.pos, ball.pos);
     if (opponentCarrier && distance < 2.8 && player.tackleCooldown <= 0) {
       startTackle(player, ball.pos.x + ball.vel.x * 0.12, ball.pos.y + ball.vel.y * 0.12);

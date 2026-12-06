@@ -444,6 +444,8 @@ function keeperRelease(action, p, percent) {
   keeper.kickCooldown = 0.7;
   kickBall(ball, keeper.pos.x, keeper.pos.y, keeper.pos.x + dir.x * 50, keeper.pos.y + dir.y * 50, power, 'red', keeper, type, loft);
   ball.y = 1.05;
+  // 手抛/大脚刚出手的球不能被对手一把抢走
+  ball.shield('red', throwBall ? 1.0 : 0.7, throwBall ? 10 : 9);
   showToast(throwBall ? `手抛球 ${percent}%` : `大脚开球 ${percent}%`, 800);
   resetCharge();
   // 出球后把控制权交给最靠前的队友，避免玩家呆站在门前
@@ -618,6 +620,8 @@ function handleBallContact() {
   const abz = ball.pos.y - az;
   const segLengthSq = abx * abx + abz * abz;
   for (const player of players) {
+    // 门将刚手抛/大脚开出的球还在保护期内，对方碰不到，抢不了
+    if (ball.shieldedFrom(player)) continue;
     // 刚出脚的人有一小段「收脚」，不会被自己踢出的球反弹回来
     if (ball.lastTouchPlayer === player && player.kickCooldown > 0) continue;
     const px = player.pos.x;
@@ -674,6 +678,7 @@ function handleBallContact() {
         ball.vel.set(player.vel.x * 0.5 + nx * 1.8, player.vel.y * 0.5 + nz * 1.8);
         ball.vy = 0;
         ball.y = 0.5;
+        ball.clearShield();
         ball.lastTouchTeam = player.team;
         ball.lastTouchPlayer = player;
         player.dribbling = true;
@@ -696,6 +701,7 @@ function handleBallContact() {
       ball.vel.set(nx * push + player.vel.x * 0.35, nz * push + player.vel.y * 0.35);
       if (ball.vel.length() > 60) ball.vel.setLength(60);
       ball.vy = Math.max(ball.vy, 1.2);
+      ball.clearShield();
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
     }
@@ -711,9 +717,10 @@ function keeperCatch(keeper, animType = 'catch') {
   keeper.playAnimation(animType, animType === 'smother' ? 0.5 : 0.45, Math.sign(keeper.pos.x - ball.pos.x) || 1);
   ball.holder = keeper;
   ball.frozen = false;
+  ball.clearShield();
   ball.vel.set(0, 0);
   ball.vy = 0;
-  ball.y = 1.4;
+  ball.y = 1.15;
   ball.lastTouchTeam = keeper.team;
   ball.lastTouchPlayer = keeper;
   sfx('catch');
@@ -751,6 +758,7 @@ function handleAerialBall() {
   let best = null;
   let bestDistance = Infinity;
   for (const player of players) {
+    if (ball.shieldedFrom(player)) continue;
     const distance = player.pos.distanceTo(ball.pos);
     const reach = player.isGoalkeeper ? 2.6 : 2.0;
     if (distance < reach && distance < bestDistance) {
@@ -762,6 +770,7 @@ function handleAerialBall() {
   let jumpers = 0;
   for (const player of players) {
     if (player === best || jumpers >= 2) continue;
+    if (ball.shieldedFrom(player)) continue;
     if (player.jumpTimer > 0 || player.jumpCooldown > 0) continue;
     if (player.anim.timer > 0 || player.tackleTimer > 0) continue;
     const gap = player.pos.distanceTo(ball.pos);
@@ -823,12 +832,47 @@ function handleTackles() {
   if (ball.y > 1.6 || ball.holder || ball.frozen) return;
   for (const player of players) {
     if (player.tackleTimer <= 0) continue;
+    // 门将刚开出的球有保护期，铲不到
+    if (ball.shieldedFrom(player)) continue;
     if (player.pos.distanceTo(ball.pos) < 2) {
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
       ball.vel.set(player.tackleDir.x * 15, player.tackleDir.y * 15);
       player.tackleTimer = 0;
     }
+  }
+}
+
+// 门将抱着球时，对方球员不能贴上来掏球：把人挡在手臂范围之外
+const KEEPER_HOLD_RADIUS = 2.6;
+
+function keepOpponentsOffKeeper() {
+  const keeper = ball.holder;
+  if (!keeper || !keeper.isGoalkeeper) return;
+  for (const player of players) {
+    if (player.team === keeper.team) continue;
+    const dx = player.pos.x - keeper.pos.x;
+    const dz = player.pos.y - keeper.pos.y;
+    const distance = Math.hypot(dx, dz);
+    if (distance >= KEEPER_HOLD_RADIUS) continue;
+    const nx = distance > 0.001 ? dx / distance : 0;
+    const nz = distance > 0.001 ? dz / distance : 1;
+    player.pos.set(keeper.pos.x + nx * KEEPER_HOLD_RADIUS, keeper.pos.y + nz * KEEPER_HOLD_RADIUS);
+  }
+}
+
+// 定位球/球门球摆好时，对方按规矩退到开球点外，不来干扰
+function pushOpponentsBack(team, x, z, radius) {
+  for (const player of players) {
+    if (player.team === team) continue;
+    const dx = player.pos.x - x;
+    const dz = player.pos.y - z;
+    const distance = Math.hypot(dx, dz);
+    if (distance >= radius) continue;
+    const nx = distance > 0.001 ? dx / distance : 0;
+    const nz = distance > 0.001 ? dz / distance : -1;
+    player.setPosition(x + nx * radius, z + nz * radius);
+    player.vel.set(0, 0);
   }
 }
 
@@ -854,6 +898,7 @@ function beginRestart(type, team, x, z) {
   ball.holder = null;
   ball.frozen = false;
   ball.inNet = false;
+  ball.clearShield();
   ball.vel.set(0, 0);
   ball.vy = 0;
   ball.y = 0.5;
@@ -865,6 +910,8 @@ function beginRestart(type, team, x, z) {
       keeper.setPosition(x, z);
       keeper.facing.set(0, team === 'red' ? -1 : 1);
       keeperCatch(keeper, 'catch');
+      // 球门球：对方先退到门将 5 米外，不许贴着门将抢断
+      pushOpponentsBack(team, keeper.pos.x, keeper.pos.y, 5.2);
       if (team === 'blue') {
         keeper.releaseTimer = 0.8 + Math.random() * 0.4;
         showToast('蓝队球门球 · 门将开球', 1200);
@@ -1037,6 +1084,8 @@ function animate() {
         player.pos.y = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + pad, FIELD.halfLength - pad);
         if (player.vel.length() > player.speed * 1.35) player.vel.setLength(player.speed * 1.35);
       }
+      // 门将把球抱在手里时，对方贴不上来掏球
+      keepOpponentsOffKeeper();
 
       ball.update(dt);
       // 定位球还没开出时球是钉住的，不参与碰撞和出界判定

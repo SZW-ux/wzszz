@@ -1151,6 +1151,11 @@ export class Ball {
     this.frozen = false;
     // 已经钻进网窝：网兜开始兜球，球不会再从网里飞出去
     this.inNet = false;
+    // 门将刚开出/手抛出的球有保护期：对方球员在这段时间、这段距离内碰不到球
+    this.protectTimer = 0;
+    this.protectTeam = null;
+    this.protectRadius = 0;
+    this.protectOrigin = new THREE.Vector2();
 
     this.mesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 1.15, 1.15),
@@ -1179,18 +1184,44 @@ export class Ball {
     this.holder = null;
     this.frozen = false;
     this.inNet = false;
+    this.clearShield();
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
 
+  // 门将出球保护：从出球点开始的一段距离、一段时间内，对方碰不到球
+  shield(team, duration = 0.85, radius = 9) {
+    this.protectTimer = duration;
+    this.protectTeam = team;
+    this.protectRadius = radius;
+    this.protectOrigin.copy(this.pos);
+  }
+
+  clearShield() {
+    this.protectTimer = 0;
+    this.protectTeam = null;
+    this.protectRadius = 0;
+  }
+
+  // 这名球员此刻是否被保护期挡在球外（自己队友可以正常接球）
+  shieldedFrom(player) {
+    if (this.protectTimer <= 0 || !this.protectTeam) return false;
+    if (player.team === this.protectTeam) return false;
+    return this.protectOrigin.distanceTo(this.pos) < this.protectRadius;
+  }
+
   update(dt) {
+    if (this.protectTimer > 0) {
+      this.protectTimer -= dt;
+      if (this.protectTimer <= 0) this.clearShield();
+    }
     if (this.holder) {
       // 门将抱球：球固定在双手之间，跟随门将移动
       const holder = this.holder;
       this.pos.set(holder.pos.x + holder.facing.x * 0.5, holder.pos.y + holder.facing.y * 0.5);
       this.vel.set(0, 0);
       this.vy = 0;
-      this.y = 1.4;
+      this.y = 1.15;
       this.mesh.position.set(this.pos.x, this.y, this.pos.y);
       this.shadow.position.set(holder.pos.x, 0.02, holder.pos.y);
       this.shadow.scale.setScalar(1.1);
