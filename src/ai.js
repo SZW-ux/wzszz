@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FIELD } from './world.js';
+import { sfx } from './audio.js';
 
 const desired = new THREE.Vector2();
 const planTimers = { red: 0, blue: 0 };
@@ -39,6 +40,7 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
   if (player) {
     const duration = type === 'shoot' ? 0.6 : type === 'throw' ? 0.45 : loft > 0.3 ? 0.36 : 0.3;
     player.playAnimation(type, duration);
+    sfx(type === 'shoot' ? 'shoot' : type === 'throw' ? 'pass' : loft > 0.3 ? 'kick' : 'pass');
   }
 }
 
@@ -85,6 +87,7 @@ export function startTackle(player, targetX, targetZ) {
   player.tackleTimer = 0.38;
   player.tackleCooldown = 1.6;
   player.vel.set(player.tackleDir.x * player.speed * 1.7, player.tackleDir.y * player.speed * 1.7);
+  sfx('tackle');
   return true;
 }
 

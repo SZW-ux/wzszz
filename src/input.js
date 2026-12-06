@@ -1,4 +1,4 @@
-const CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyK', 'KeyL', 'KeyU', 'KeyI', 'Tab', 'Space', 'ShiftLeft', 'ShiftRight']);
+const CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyK', 'KeyL', 'KeyU', 'KeyI', 'KeyM', 'Tab', 'Space', 'ShiftLeft', 'ShiftRight']);
 
 export function createInput() {
   const down = new Set();

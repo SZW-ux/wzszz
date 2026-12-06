@@ -21,30 +21,131 @@ function seededRandom(seed) {
   };
 }
 
-export const grassTexture = pixelTexture(16, (ctx, size) => {
-  ctx.fillStyle = '#4f8f3b';
+// 明暗微调：amount > 0 提亮，< 0 压暗
+export function adjustColor(hex, amount) {
+  const r = (hex >> 16) & 255;
+  const g = (hex >> 8) & 255;
+  const b = hex & 255;
+  const mix = (channel) => Math.round(amount >= 0 ? channel + (255 - channel) * amount : channel * (1 + amount));
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`;
+}
+
+const partCache = new Map();
+
+/**
+ * 角色/道具用的像素色块贴图：一圈深色描边 + 顶部高光 + 底部暗边。
+ * 每个方块面都会带上描边，凑近看就是 FC 时代的像素小人。
+ */
+export function partTexture(color, variant = 'solid') {
+  const key = `${color}|${variant}`;
+  if (partCache.has(key)) return partCache.get(key);
+
+  const texture = pixelTexture(16, (ctx, size) => {
+    ctx.fillStyle = adjustColor(color, -0.55);
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = adjustColor(color, 0);
+    ctx.fillRect(1, 1, size - 2, size - 2);
+    ctx.fillStyle = adjustColor(color, 0.2);
+    ctx.fillRect(1, 1, size - 2, 2);
+    ctx.fillStyle = adjustColor(color, -0.18);
+    ctx.fillRect(1, size - 3, size - 2, 2);
+
+    if (variant === 'stripe') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillRect(6, 1, 4, size - 2);
+    } else if (variant === 'band') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.fillRect(1, 6, size - 2, 3);
+    } else if (variant === 'keeper') {
+      ctx.fillStyle = adjustColor(color, -0.3);
+      for (let i = 2; i < size - 2; i += 4) ctx.fillRect(i, 1, 2, size - 2);
+    } else if (variant === 'skin') {
+      ctx.fillStyle = adjustColor(color, 0.12);
+      ctx.fillRect(2, 1, 5, 3);
+    } else if (variant === 'sleeve') {
+      // 短袖：下半截露出手臂
+      ctx.fillStyle = adjustColor(0xf2c79a, 0);
+      ctx.fillRect(1, 10, size - 2, 5);
+      ctx.fillStyle = adjustColor(0xf2c79a, -0.14);
+      ctx.fillRect(1, 13, size - 2, 2);
+    }
+  });
+
+  partCache.set(key, texture);
+  return texture;
+}
+
+// 正脸：刘海 + 眼睛 + 嘴，让像素小人有表情
+const faceCache = new Map();
+export function faceTexture(skin = 0xf2c79a, hair = 0x241a12) {
+  const key = `face|${skin}|${hair}`;
+  if (faceCache.has(key)) return faceCache.get(key);
+
+  const texture = pixelTexture(16, (ctx, size) => {
+    ctx.fillStyle = adjustColor(skin, 0);
+    ctx.fillRect(0, 0, size, size);
+    // 描边
+    ctx.fillStyle = adjustColor(skin, -0.55);
+    ctx.fillRect(0, 0, size, 1);
+    ctx.fillRect(0, size - 1, size, 1);
+    ctx.fillRect(0, 0, 1, size);
+    ctx.fillRect(size - 1, 0, 1, size);
+    // 刘海
+    ctx.fillStyle = adjustColor(hair, 0);
+    ctx.fillRect(1, 1, size - 2, 4);
+    ctx.fillRect(1, 5, 2, 2);
+    ctx.fillRect(size - 3, 5, 2, 2);
+    // 眼睛
+    ctx.fillStyle = '#1b1b1b';
+    ctx.fillRect(3, 7, 3, 3);
+    ctx.fillRect(10, 7, 3, 3);
+    // 嘴
+    ctx.fillStyle = adjustColor(skin, -0.45);
+    ctx.fillRect(6, 11, 4, 1);
+  });
+
+  faceCache.set(key, texture);
+  return texture;
+}
+
+// 草坪：上下两色交替，配上 RepeatWrapping 就是经典的割草条纹
+export const pitchTexture = pixelTexture(16, (ctx, size) => {
+  ctx.fillStyle = '#3c8231';
   ctx.fillRect(0, 0, size, size);
-  const random = seededRandom(7);
-  const shades = ['#468033', '#559a40', '#5aa345', '#42782f'];
-  for (let i = 0; i < 36; i++) {
-    ctx.fillStyle = shades[Math.floor(random() * shades.length)];
+  ctx.fillStyle = '#459438';
+  ctx.fillRect(0, 0, size, size / 2);
+  const random = seededRandom(11);
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)';
     ctx.fillRect(Math.floor(random() * size), Math.floor(random() * size), 1, 1);
   }
 });
 
-export const ballTexture = pixelTexture(8, (ctx, size) => {
-  ctx.fillStyle = '#f4f4f4';
+// 场外草地
+export const surroundTexture = pixelTexture(16, (ctx, size) => {
+  ctx.fillStyle = '#20401a';
   ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = '#202020';
-  ctx.fillRect(1, 1, 2, 2);
-  ctx.fillRect(5, 5, 2, 2);
-  ctx.fillRect(5, 1, 2, 2);
-  ctx.fillRect(1, 5, 2, 2);
+  const random = seededRandom(3);
+  for (let i = 0; i < 26; i++) {
+    ctx.fillStyle = random() > 0.5 ? '#24471d' : '#1b3716';
+    ctx.fillRect(Math.floor(random() * size), Math.floor(random() * size), 2, 2);
+  }
+});
+
+export const ballTexture = pixelTexture(12, (ctx, size) => {
+  ctx.fillStyle = '#f7f7f2';
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = '#1b1b1b';
+  ctx.fillRect(1, 1, 3, 3);
+  ctx.fillRect(8, 1, 3, 3);
+  ctx.fillRect(4, 4, 4, 4);
+  ctx.fillRect(1, 8, 3, 3);
+  ctx.fillRect(8, 8, 3, 3);
 });
 
 export const netTexture = pixelTexture(8, (ctx, size) => {
   ctx.clearRect(0, 0, size, size);
-  ctx.strokeStyle = 'rgba(230, 230, 230, 0.55)';
+  ctx.strokeStyle = 'rgba(240, 240, 240, 0.6)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 0; i <= size; i += 4) {
@@ -54,4 +155,33 @@ export const netTexture = pixelTexture(8, (ctx, size) => {
     ctx.lineTo(size, i);
   }
   ctx.stroke();
+});
+
+// 看台：深色底座 + 稀疏小点，远看只是"一片观众"，不会抢画面
+export const crowdTexture = pixelTexture(16, (ctx, size) => {
+  ctx.fillStyle = '#1b2230';
+  ctx.fillRect(0, 0, size, size);
+  const random = seededRandom(29);
+  const dots = ['#7d4438', '#8a7538', '#41597f', '#8a8c88', '#3a6b4c'];
+  for (let row = 0; row < 4; row++) {
+    const y = 2 + row * 4;
+    ctx.fillStyle = 'rgba(180, 200, 225, 0.07)';
+    ctx.fillRect(0, y + 3, size, 1);
+    for (let col = 0; col < 8; col++) {
+      if (random() > 0.72) continue;
+      ctx.fillStyle = dots[Math.floor(random() * dots.length)];
+      ctx.fillRect(col * 2, y, 1, 2);
+    }
+  }
+});
+
+// 近边线的矮树篱
+export const hedgeTexture = pixelTexture(16, (ctx, size) => {
+  ctx.fillStyle = '#1d3418';
+  ctx.fillRect(0, 0, size, size);
+  const random = seededRandom(17);
+  for (let i = 0; i < 40; i++) {
+    ctx.fillStyle = random() > 0.5 ? '#29491f' : '#152a12';
+    ctx.fillRect(Math.floor(random() * size), Math.floor(random() * size), 3, 2);
+  }
 });

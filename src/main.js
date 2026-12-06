@@ -3,31 +3,70 @@ import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
 import { updateAI, kickBall, resetAI, startTackle } from './ai.js';
+import { initAudio, sfx, toggleMute } from './audio.js';
 
 const app = document.getElementById('app');
 const hud = document.getElementById('hud');
 const toastEl = document.getElementById('toast');
+const flashEl = document.getElementById('flash');
 const startScreen = document.getElementById('start-screen');
 const resultScreen = document.getElementById('result-screen');
 const resultTitle = document.getElementById('result-title');
 const resultText = document.getElementById('result-text');
+const goalTextEl = document.getElementById('goal-text');
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x2e5d24);
+scene.background = new THREE.Color(0x102008);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 300);
-camera.position.set(0, 68, 42);
+// FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧
+const VIEW_SIZE = 33;
+const CAM_ELEVATION = THREE.MathUtils.degToRad(36);
+const CAM_DISTANCE = 140;
+
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
+
+// 窗口越窄，镜头越要退远，保证整条球场 + 两侧球门始终在画面里
+function updateFrustum() {
+  const aspect = window.innerWidth / window.innerHeight;
+  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 4) / aspect;
+  const view = Math.max(VIEW_SIZE, needView);
+  const halfWidth = (view * aspect) / 2;
+  camera.left = -halfWidth;
+  camera.right = halfWidth;
+  camera.top = view / 2;
+  camera.bottom = -view / 2;
+  camera.updateProjectionMatrix();
+}
+updateFrustum();
+
+const camBase = new THREE.Vector3(
+  Math.cos(CAM_ELEVATION) * CAM_DISTANCE,
+  Math.sin(CAM_ELEVATION) * CAM_DISTANCE,
+  0
+);
+camera.position.copy(camBase);
 camera.lookAt(0, 0, 0);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+// 像素化渲染：先画在 288p 的低分辨率缓冲里，再用 CSS 放大成满屏
+const PIXEL_HEIGHT = 288;
+const renderer = new THREE.WebGLRenderer({ antialias: false });
+renderer.setPixelRatio(1);
+
+function resizeRenderer() {
+  const aspect = window.innerWidth / window.innerHeight;
+  renderer.setSize(Math.max(1, Math.round(PIXEL_HEIGHT * aspect)), PIXEL_HEIGHT, false);
+}
+resizeRenderer();
+renderer.domElement.classList.add('pixel-canvas');
 app.appendChild(renderer.domElement);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.78));
-const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-sun.position.set(25, 60, 20);
+scene.add(new THREE.AmbientLight(0xffffff, 0.86));
+const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+sun.position.set(30, 70, 24);
 scene.add(sun);
+const fillLight = new THREE.DirectionalLight(0xdfe9ff, 0.22);
+fillLight.position.set(-20, 24, -30);
+scene.add(fillLight);
 
 createWorld(scene);
 
@@ -37,14 +76,14 @@ const redFormation = [
   [-7, 10, false, 'DF'],
   [7, 10, false, 'DF'],
   [0, 0, false, 'MF'],
-  [0, 28, true, 'GK'],
+  [0, FIELD.halfLength - 1, true, 'GK'],
 ];
 const blueFormation = [
   [0, 9, false, 'ST'],
   [-7, -10, false, 'DF'],
   [7, -10, false, 'DF'],
   [0, 0, false, 'MF'],
-  [0, -28, true, 'GK'],
+  [0, -(FIELD.halfLength - 1), true, 'GK'],
 ];
 
 redFormation.forEach(([x, z, isGoalkeeper, role], index) => {
@@ -64,6 +103,24 @@ let toastTimer = 0;
 let humanCallTimer = 0;
 let restartState = null;
 const clock = new THREE.Clock();
+
+// 镜头：轻微跟随 + 击球/进球时的屏幕震动
+let shakeTime = 0;
+let shakeStrength = 0;
+let followX = 0;
+let followZ = 0;
+
+function addShake(strength, duration = 0.24) {
+  shakeStrength = Math.max(shakeStrength, strength);
+  shakeTime = Math.max(shakeTime, duration);
+}
+
+function triggerFlash() {
+  if (!flashEl) return;
+  flashEl.classList.remove('on');
+  void flashEl.offsetWidth;
+  flashEl.classList.add('on');
+}
 
 const CHARGE_KEYS = { KeyJ: 'pass', KeyK: 'shoot', Space: 'shoot', KeyU: 'loftpass', KeyI: 'loftshot' };
 const CHARGE_MAX = 1.1;
@@ -150,18 +207,43 @@ function resetMatch() {
   resetCharge();
   input.clearReleases();
   restartState = null;
+  shakeTime = 0;
+  followX = 0;
+  followZ = 0;
   state = 'playing';
   startScreen.classList.add('hidden');
   resultScreen.classList.add('hidden');
   hud.classList.remove('hidden');
+  sfx('whistle');
   showToast('开球！先进球者获胜', 1800);
 }
 
+// 进球瞬间：先停一拍慢慢庆祝，再弹结算面板
+let celebrateTimer = 0;
+let winnerTeam = 'red';
+
+function startCelebration(winner) {
+  winnerTeam = winner;
+  state = 'celebrate';
+  celebrateTimer = 1.6;
+  resetCharge();
+  addShake(0.9, 0.55);
+  sfx('goal');
+  triggerFlash();
+  if (goalTextEl) {
+    goalTextEl.textContent = winner === 'red' ? 'GOAL!' : 'GOAL!';
+    goalTextEl.classList.remove('hidden', 'goal-red', 'goal-blue');
+    goalTextEl.classList.add(winner === 'red' ? 'goal-red' : 'goal-blue');
+  }
+}
+
 function endMatch(winner) {
+  winnerTeam = winner;
   state = 'finished';
   resetCharge();
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
+  if (goalTextEl) goalTextEl.classList.add('hidden');
   if (winner === 'red') {
     resultTitle.textContent = '红队获胜';
     resultText.textContent = '金球制胜！红队进球，比赛结束。';
@@ -171,8 +253,16 @@ function endMatch(winner) {
   }
 }
 
-document.getElementById('start-button').addEventListener('click', resetMatch);
-document.getElementById('restart-button').addEventListener('click', resetMatch);
+document.getElementById('start-button').addEventListener('click', () => {
+  initAudio();
+  sfx('ui');
+  resetMatch();
+});
+document.getElementById('restart-button').addEventListener('click', () => {
+  initAudio();
+  sfx('ui');
+  resetMatch();
+});
 
 function releaseKick(key, duration) {
   const action = CHARGE_KEYS[key];
@@ -202,10 +292,12 @@ function releaseKick(key, duration) {
   } else if (action === 'shoot') {
     kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 30 + p * 18, 'red', human, 'shoot');
     human.kickCooldown = 0.7 + p * 0.35;
+    addShake(0.18 + p * 0.22, 0.2);
     showToast(`射门 ${percent}%`, 700);
   } else if (action === 'loftshot') {
     kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 27 + p * 19, 'red', human, 'shoot', 0.7);
     human.kickCooldown = 0.8 + p * 0.35;
+    addShake(0.16 + p * 0.2, 0.2);
     showToast(`挑射 ${percent}%`, 850);
   }
 
@@ -265,8 +357,9 @@ function updateHuman(dt) {
     return;
   }
 
-  let mx = (input.isDown('KeyD') ? 1 : 0) - (input.isDown('KeyA') ? 1 : 0);
-  let mz = (input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0);
+  // 屏幕左右 = 世界 z 轴（球门在左右两侧），屏幕上下 = 世界 x 轴
+  let mx = (input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0);
+  let mz = (input.isDown('KeyA') ? 1 : 0) - (input.isDown('KeyD') ? 1 : 0);
   const length = Math.hypot(mx, mz);
   if (length > 0) {
     mx /= length;
@@ -364,9 +457,10 @@ function keeperCatch(keeper, animType = 'catch') {
   ball.holder = keeper;
   ball.vel.set(0, 0);
   ball.vy = 0;
-  ball.y = 1.32;
+  ball.y = 1.4;
   ball.lastTouchTeam = keeper.team;
   ball.lastTouchPlayer = keeper;
+  sfx('catch');
 }
 
 // 门将把大力射门单拳托出：球被挡向边线，速度明显衰减
@@ -384,6 +478,8 @@ function keeperParry(keeper) {
   ball.lastTouchPlayer = keeper;
   keeper.playAnimation('punch', 0.45, Math.sign(side));
   keeper.kickCooldown = 0.5;
+  sfx('parry');
+  addShake(0.22, 0.18);
 }
 
 function handleAerialBall() {
@@ -414,6 +510,7 @@ function handleAerialBall() {
       ball.lastTouchTeam = best.team;
       ball.lastTouchPlayer = best;
       best.kickCooldown = 0.5;
+      sfx('parry');
       if (best.team === 'blue') showToast('门将托出横梁！', 850);
       return;
     }
@@ -436,6 +533,7 @@ function handleAerialBall() {
   ball.lastTouchTeam = best.team;
   ball.lastTouchPlayer = best;
   best.kickCooldown = 0.35;
+  sfx('header');
   if (best.isHuman) showToast('头球！', 700);
 }
 
@@ -518,7 +616,7 @@ function checkBall() {
   if (absZ > FIELD.halfLength + 0.6) {
     const zSign = Math.sign(ball.pos.y);
     if (inGoalMouth) {
-      endMatch(zSign === 1 ? 'blue' : 'red');
+      startCelebration(zSign === 1 ? 'blue' : 'red');
       return;
     }
 
@@ -546,7 +644,30 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
 
+  // 镜头轻微跟随球，形成斜俯视摇摄；击球/进球时叠加像素震动
+  const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.16, -2.2, 2.2);
+  const targetFollowX = THREE.MathUtils.clamp(ball.pos.x * 0.12, -1.6, 1.6);
+  const followLerp = Math.min(1, dt * 2.2);
+  followZ += (targetFollowZ - followZ) * followLerp;
+  followX += (targetFollowX - followX) * followLerp;
+
+  let shakeX = 0;
+  let shakeY = 0;
+  let shakeZ = 0;
+  if (shakeTime > 0) {
+    shakeTime = Math.max(0, shakeTime - dt);
+    const amount = shakeStrength * shakeTime;
+    shakeX = (Math.random() - 0.5) * amount;
+    shakeY = (Math.random() - 0.5) * amount;
+    shakeZ = (Math.random() - 0.5) * amount;
+    if (shakeTime <= 0) shakeStrength = 0;
+  }
+  camera.position.set(camBase.x + followX + shakeX, camBase.y + shakeY, camBase.z + followZ + shakeZ);
+
   if (state === 'playing') {
+    if (input.consume('KeyM')) {
+      showToast(toggleMute() ? '静音' : '音效开启', 900);
+    }
     for (const player of players) {
       player.dribbling = false;
       player.hasBall = false;
@@ -586,6 +707,17 @@ function animate() {
     }
   }
 
+  if (state === 'celebrate') {
+    celebrateTimer -= dt;
+    for (const player of players) {
+      player.dribbling = false;
+      player.hasBall = false;
+      player.update(dt, elapsed);
+    }
+    ball.update(dt);
+    if (celebrateTimer <= 0) endMatch(winnerTeam);
+  }
+
   if (toastTimer > 0) {
     toastTimer -= dt * 1000;
     if (toastTimer <= 0) toastEl.classList.add('hidden');
@@ -596,10 +728,11 @@ function animate() {
 }
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  updateFrustum();
+  resizeRenderer();
 });
 
 animate();
+
+
 

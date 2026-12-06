@@ -1,51 +1,102 @@
 import * as THREE from 'three';
-import { ballTexture } from './textures.js';
+import { partTexture, faceTexture, ballTexture } from './textures.js';
 
-const SKIN = 0xe0ac74;
-const SHORTS = 0x222222;
+const SKIN = 0xf2c79a;
+const SHOE = 0x1d1f26;
+const HAIR = 0x241a12;
 const CHARGE_SEGMENTS = 8;
-const CHARGE_SEGMENT_STEP = 0.62;
-const CHARGE_OFFSET_Z = 2.55;
+const CHARGE_SEGMENT_STEP = 0.5;
+const CHARGE_OFFSET_X = 1.95;
 
-function part(width, height, depth, color, x, y, z) {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(width, height, depth),
-    new THREE.MeshLambertMaterial({ color })
-  );
+const materialCache = new Map();
+
+function material(color, variant = 'solid') {
+  const key = `${color}|${variant}`;
+  if (!materialCache.has(key)) {
+    materialCache.set(key, new THREE.MeshLambertMaterial({ map: partTexture(color, variant) }));
+  }
+  return materialCache.get(key);
+}
+
+function addBox(parent, w, h, d, mat, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   mesh.position.set(x, y, z);
+  parent.add(mesh);
   return mesh;
+}
+
+// 关节挂在 Group 上，肢体网格从关节向下延伸，转动起来才像真的抬腿甩臂
+function limb(group, { w, h, d, mat, x, y }) {
+  const pivot = new THREE.Group();
+  pivot.position.set(x, y, 0);
+  const mesh = addBox(pivot, w, h, d, mat, 0, -h / 2, 0);
+  group.add(pivot);
+  return { pivot, mesh };
+}
+
+function faceMaterial() {
+  const key = `face|${SKIN}|${HAIR}`;
+  if (!materialCache.has(key)) {
+    materialCache.set(key, new THREE.MeshLambertMaterial({ map: faceTexture(SKIN, HAIR) }));
+  }
+  return materialCache.get(key);
 }
 
 function buildPlayerMesh(team, isGoalkeeper) {
   const group = new THREE.Group();
-  const shirt = team === 'red' ? (isGoalkeeper ? 0x932f2a : 0xd8483f) : (isGoalkeeper ? 0x2b4d8c : 0x3f7fd8);
-  const socks = shirt;
+  const isRed = team === 'red';
+  const shirt = isRed ? (isGoalkeeper ? 0x2fae5a : 0xf0453a) : (isGoalkeeper ? 0xe8b21c : 0x3f8cf0);
+  const shorts = isGoalkeeper ? 0x1d2230 : 0x232a38;
+  const socks = isRed ? 0xe23c30 : 0x2f6fe0;
+  const sockColor = 0xf4f6f0;
 
-  const leftLeg = part(0.36, 0.95, 0.36, socks, -0.26, 0.48, 0);
-  const rightLeg = part(0.36, 0.95, 0.36, socks, 0.26, 0.48, 0);
-  group.add(leftLeg, rightLeg);
+  const legH = 0.78;
 
-  group.add(part(1.25, 0.5, 0.85, SHORTS, 0, 1.15, 0));
-  group.add(part(1.35, 1.15, 0.9, shirt, 0, 1.95, 0));
-
-  const stripe = part(1.37, 0.16, 0.92, 0xffffff, 0, 2.15, 0);
-  group.add(stripe);
-
-  const leftArm = part(0.32, 1.05, 0.32, shirt, -0.83, 1.95, 0);
-  const rightArm = part(0.32, 1.05, 0.32, shirt, 0.83, 1.95, 0);
-  group.add(leftArm, rightArm);
-
-  if (isGoalkeeper) {
-    // 门将白色手套，挂在手臂末端，随手臂动作一起摆动
-    for (const arm of [leftArm, rightArm]) {
-      arm.add(part(0.4, 0.36, 0.4, 0xf4f4f4, 0, -0.66, 0));
-    }
+  // 腿 + 球鞋
+  const leftLeg = limb(group, { w: 0.34, h: legH, d: 0.34, mat: material(sockColor), x: -0.23, y: legH });
+  const rightLeg = limb(group, { w: 0.34, h: legH, d: 0.34, mat: material(sockColor), x: 0.23, y: legH });
+  for (const leg of [leftLeg, rightLeg]) {
+    addBox(leg.pivot, 0.36, 0.16, 0.36, material(socks), 0, -0.1, 0);
+    addBox(leg.pivot, 0.38, 0.18, 0.54, material(SHOE), 0, -legH + 0.09, -0.08);
   }
 
-  group.add(part(0.85, 0.85, 0.85, SKIN, 0, 2.92, 0));
-  group.add(part(0.92, 0.22, 0.92, 0x3a2a1c, 0, 3.4, 0));
+  // 短裤 + 球衣（胸前一道白条）
+  addBox(group, 0.88, 0.42, 0.72, material(shorts), 0, 1.0, 0);
 
-  return { group, leftLeg, rightLeg, leftArm, rightArm };
+  const shirtVariant = isGoalkeeper ? 'keeper' : 'band';
+  addBox(group, 0.96, 0.64, 0.74, material(shirt, shirtVariant), 0, 1.52, 0);
+  addBox(group, 0.98, 0.1, 0.76, material(shirt), 0, 1.24, 0);
+
+  // 手臂：短袖 + 露出的手臂 + 门将手套
+  const armH = 0.62;
+  const leftArm = limb(group, { w: 0.26, h: armH, d: 0.26, mat: material(shirt, 'sleeve'), x: -0.6, y: 1.78 });
+  const rightArm = limb(group, { w: 0.26, h: armH, d: 0.26, mat: material(shirt, 'sleeve'), x: 0.6, y: 1.78 });
+  // 肩头短袖，避免手臂从球衣里"长"出来
+  addBox(group, 0.3, 0.34, 0.46, material(shirt, shirtVariant), -0.53, 1.7, 0);
+  addBox(group, 0.3, 0.34, 0.46, material(shirt, shirtVariant), 0.53, 1.7, 0);
+  if (isGoalkeeper) {
+    addBox(leftArm.pivot, 0.38, 0.28, 0.38, material(0xf7f7f2), 0, -armH - 0.1, 0);
+    addBox(rightArm.pivot, 0.38, 0.28, 0.38, material(0xf7f7f2), 0, -armH - 0.1, 0);
+  }
+
+  // 大头：四个侧面都画上像素脸（FC 年代的角色永远正对镜头），顶面是头发
+  const headMats = [
+    faceMaterial(),
+    faceMaterial(),
+    material(HAIR),
+    material(SKIN, 'skin'),
+    faceMaterial(),
+    faceMaterial(),
+  ];
+  const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), headMats);
+  head.position.set(0, 2.3, 0);
+  group.add(head);
+  addBox(group, 0.26, 0.14, 0.26, material(HAIR), 0, 2.84, 0);
+
+  // 整体放大一点，让像素小人在场上更醒目
+  group.scale.setScalar(1.1);
+
+  return { group, leftLeg: leftLeg.pivot, rightLeg: rightLeg.pivot, leftArm: leftArm.pivot, rightArm: rightArm.pivot };
 }
 
 export class Player {
@@ -91,44 +142,54 @@ export class Player {
     this.leftArm = parts.leftArm;
     this.rightArm = parts.rightArm;
 
+    // 人物脚下的像素投影
+    this.shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.8, 10),
+      new THREE.MeshBasicMaterial({ color: 0x122a0d, transparent: true, opacity: 0.34, depthWrite: false })
+    );
+    this.shadow.rotation.x = -Math.PI / 2;
+    this.shadow.position.y = 0.02;
+    scene.add(this.shadow);
+
+    // 玩家头顶的黄色光标
     this.marker = new THREE.Group();
-    const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffd83d });
+    const markerMaterial = new THREE.MeshBasicMaterial({ color: 0xffe13d });
     this.markerMaterial = markerMaterial;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.14, 4, 12), markerMaterial);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.12, 4, 10), markerMaterial);
     ring.rotation.x = Math.PI / 2;
-    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.45, 0.8, 4), markerMaterial);
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.62, 4), markerMaterial);
     arrow.rotation.x = Math.PI;
-    arrow.position.y = 0.75;
+    arrow.position.y = 0.56;
     this.marker.add(ring, arrow);
-    this.marker.position.y = 4.3;
+    this.marker.position.y = 3.2;
     this.marker.visible = isHuman;
     this.mesh.add(this.marker);
 
     this.callMarker = new THREE.Group();
     const callMaterial = new THREE.MeshBasicMaterial({ color: 0x7fe8ff });
-    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.12), callMaterial);
-    stem.position.y = 0.35;
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.12), callMaterial);
+    stem.position.y = 0.3;
     const dot = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), callMaterial);
-    dot.position.y = 0.75;
+    dot.position.y = 0.66;
     this.callMarker.add(stem, dot);
-    this.callMarker.position.y = 3.9;
+    this.callMarker.position.y = 2.9;
     this.callMarker.visible = false;
     this.mesh.add(this.callMarker);
 
     // 持球光圈：像素方块环 + 淡淡的光晕，跟随脚下位置
     this.possessionRing = new THREE.Group();
-    const ringColor = team === 'red' ? 0xffd83d : 0x7fe8ff;
+    const ringColor = team === 'red' ? 0xffe13d : 0x7fe8ff;
     this.ringMaterial = new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
       opacity: 0.85,
       depthWrite: false,
     });
-    const blockGeometry = new THREE.BoxGeometry(0.34, 0.1, 0.46);
+    const blockGeometry = new THREE.BoxGeometry(0.3, 0.1, 0.42);
     for (let i = 0; i < 12; i += 1) {
       const angle = (i / 12) * Math.PI * 2;
       const block = new THREE.Mesh(blockGeometry, this.ringMaterial);
-      block.position.set(Math.cos(angle) * 1.2, 0.07, Math.sin(angle) * 1.2);
+      block.position.set(Math.cos(angle) * 1.25, 0.07, Math.sin(angle) * 1.25);
       block.rotation.y = -angle;
       this.possessionRing.add(block);
     }
@@ -139,7 +200,7 @@ export class Player {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const glow = new THREE.Mesh(new THREE.CircleGeometry(1.2, 12), this.ringGlowMaterial);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(1.25, 12), this.ringGlowMaterial);
     glow.rotation.x = -Math.PI / 2;
     glow.position.y = 0.03;
     this.possessionRing.add(glow);
@@ -149,42 +210,43 @@ export class Player {
     // 射门击球瞬间的方块火花
     this.kickFlash = new THREE.Group();
     this.flashMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xfff4a8,
       transparent: true,
       opacity: 0.9,
       depthWrite: false,
     });
-    const flashGeometry = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    const flashGeometry = new THREE.BoxGeometry(0.2, 0.2, 0.2);
     for (let i = 0; i < 5; i += 1) {
       const angle = (i / 5) * Math.PI * 2;
       const spark = new THREE.Mesh(flashGeometry, this.flashMaterial);
-      spark.position.set(Math.cos(angle) * 0.7, 0.3 + (i % 2) * 0.45, Math.sin(angle) * 0.7);
+      spark.position.set(Math.cos(angle) * 0.62, 0.28 + (i % 2) * 0.4, Math.sin(angle) * 0.62);
       this.kickFlash.add(spark);
     }
     this.kickFlash.visible = false;
     scene.add(this.kickFlash);
 
-    // 脚下蓄力条：像素方块拼成的进度条，平放在球员身前的地面上
+    // 脚下蓄力条：横放在球员靠镜头一侧，屏幕上看就是脚前的一条像素格
     this.chargeSegments = [];
     this.chargeBar = new THREE.Group();
+    this.chargeBar.rotation.y = Math.PI / 2;
     const chargeBack = new THREE.Mesh(
-      new THREE.BoxGeometry(CHARGE_SEGMENTS * CHARGE_SEGMENT_STEP + 0.3, 0.08, 0.72),
-      new THREE.MeshBasicMaterial({ color: 0x0d1410, transparent: true, opacity: 0.7, depthWrite: false })
+      new THREE.BoxGeometry(CHARGE_SEGMENTS * CHARGE_SEGMENT_STEP + 0.24, 0.06, 0.7),
+      new THREE.MeshBasicMaterial({ color: 0x0d1410, transparent: true, opacity: 0.72, depthWrite: false })
     );
-    chargeBack.position.y = 0.04;
+    chargeBack.position.y = 0.03;
     this.chargeBar.add(chargeBack);
-    const segmentGeometry = new THREE.BoxGeometry(0.46, 0.16, 0.56);
+    const segmentGeometry = new THREE.BoxGeometry(0.4, 0.14, 0.56);
     for (let i = 0; i < CHARGE_SEGMENTS; i += 1) {
-      const material = new THREE.MeshBasicMaterial({
+      const segmentMaterial = new THREE.MeshBasicMaterial({
         color: 0x2a3a26,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.22,
         depthWrite: false,
       });
-      const segment = new THREE.Mesh(segmentGeometry, material);
-      segment.position.set((i - (CHARGE_SEGMENTS - 1) / 2) * CHARGE_SEGMENT_STEP, 0.1, 0);
+      const segment = new THREE.Mesh(segmentGeometry, segmentMaterial);
+      segment.position.set((i - (CHARGE_SEGMENTS - 1) / 2) * CHARGE_SEGMENT_STEP, 0.09, 0);
       this.chargeBar.add(segment);
-      this.chargeSegments.push({ mesh: segment, material });
+      this.chargeSegments.push({ mesh: segment, material: segmentMaterial });
     }
     this.chargeBar.visible = false;
     scene.add(this.chargeBar);
@@ -235,7 +297,7 @@ export class Player {
     if (this.dribbling && active === 'idle') {
       // 带球：重心压低，两脚快速交替轻触球，身体随节奏小幅摆动
       const tap = Math.sin(time * 12);
-      bodyY = -0.06 + Math.abs(tap) * 0.05;
+      bodyY = -0.05 + Math.abs(tap) * 0.05;
       bodyRoll = Math.sin(time * 6) * 0.09 - this.facing.x * 0.04;
       leftLeg = -0.55 * Math.max(0, tap);
       rightLeg = -0.55 * Math.max(0, -tap);
@@ -411,53 +473,59 @@ export class Player {
 
     this.mesh.position.set(this.pos.x + bodyX, bodyY, this.pos.y);
     this.mesh.rotation.z = bodyRoll;
-    this.leftLeg.rotation.x = leftLeg;
-    this.rightLeg.rotation.x = rightLeg;
-    this.leftArm.rotation.x = leftArm;
-    this.rightArm.rotation.x = rightArm;
-    this.leftArm.rotation.z = leftArmRoll;
-    this.rightArm.rotation.z = rightArmRoll;
+    // 肢体改为关节挂载，旋转方向与旧的中心旋转相反，这里统一取反
+    this.leftLeg.rotation.x = -leftLeg;
+    this.rightLeg.rotation.x = -rightLeg;
+    this.leftArm.rotation.x = -leftArm;
+    this.rightArm.rotation.x = -rightArm;
+    this.leftArm.rotation.z = -leftArmRoll;
+    this.rightArm.rotation.z = -rightArmRoll;
+
+    this.shadow.position.set(this.pos.x + bodyX, 0.02, this.pos.y);
+    const lift = Math.max(0, bodyY);
+    this.shadow.scale.setScalar(1 + lift * 0.32);
+    this.shadow.material.opacity = 0.34 - lift * 0.1;
 
     this.marker.visible = this.isHuman;
     if (this.marker.visible) {
-      this.marker.position.y = 4.3 + Math.sin(time * (this.calling ? 9 : 5)) * 0.15;
+      this.marker.position.y = 3.2 + Math.sin(time * (this.calling ? 9 : 5)) * 0.12;
       this.marker.rotation.y += dt * 2;
-      this.markerMaterial.color.setHex(this.calling ? 0x7fe8ff : 0xffd83d);
+      this.markerMaterial.color.setHex(this.calling ? 0x7fe8ff : 0xffe13d);
     }
 
     this.callMarker.visible = !this.isHuman && this.calling;
     if (this.callMarker.visible) {
-      this.callMarker.position.y = 3.9 + Math.sin(time * 8) * 0.12;
+      this.callMarker.position.y = 2.9 + Math.sin(time * 8) * 0.1;
     }
 
     this.possessionRing.visible = this.hasBall && this.tackleTimer <= 0;
     if (this.possessionRing.visible) {
       this.possessionRing.position.set(this.pos.x, 0, this.pos.y);
       this.possessionRing.rotation.y = time * 0.9;
-      const pulse = Math.sin(time * 7);
-      this.possessionRing.scale.setScalar(0.94 + pulse * 0.08);
-      this.ringMaterial.opacity = 0.76 + pulse * 0.16;
-      this.ringGlowMaterial.opacity = 0.13 + pulse * 0.05;
+      const ringPulse = Math.sin(time * 7);
+      this.possessionRing.scale.setScalar(0.94 + ringPulse * 0.08);
+      this.ringMaterial.opacity = 0.76 + ringPulse * 0.16;
+      this.ringGlowMaterial.opacity = 0.13 + ringPulse * 0.05;
     }
 
     this.kickFlash.visible = active === 'shoot' && phase >= 0.29 && phase < 0.52;
     if (this.kickFlash.visible) {
       const burst = (phase - 0.29) / 0.23;
       this.kickFlash.position.set(
-        this.pos.x + this.facing.x * 1.35,
-        0.35,
-        this.pos.y + this.facing.y * 1.35
+        this.pos.x + this.facing.x * 1.25,
+        0.32,
+        this.pos.y + this.facing.y * 1.25
       );
       this.kickFlash.rotation.y = time * 9;
       this.kickFlash.scale.setScalar(0.6 + burst * 1.1);
       this.flashMaterial.opacity = 0.9 * (1 - burst);
     }
 
-    // 脚下蓄力条：进度条排在球员与镜头之间，避免被身体挡住
+    // 脚下蓄力条：横放在靠镜头这一侧，不会被身体挡住
     this.chargeBar.visible = this.charge.active;
     if (this.charge.active) {
       const progress = THREE.MathUtils.clamp(this.charge.progress, 0, 1);
-      this.chargeBar.position.set(this.pos.x, 0, this.pos.y + CHARGE_OFFSET_Z);
+      this.chargeBar.position.set(this.pos.x + CHARGE_OFFSET_X, 0, this.pos.y);
       const filled = Math.max(1, Math.ceil(progress * CHARGE_SEGMENTS - 0.001));
       const color = progress < 0.5 ? 0x6ee06e : progress < 0.85 ? 0xf0c419 : 0xff5b4d;
       const blink = progress >= 0.99 ? 0.55 + Math.abs(Math.sin(time * 14)) * 0.45 : 1;
@@ -493,7 +561,7 @@ export class Ball {
     this.holder = null;
 
     this.mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.9, 0.9, 0.9),
+      new THREE.BoxGeometry(1.15, 1.15, 1.15),
       new THREE.MeshLambertMaterial({ map: ballTexture })
     );
     this.mesh.position.set(0, this.y, 0);
@@ -501,8 +569,8 @@ export class Ball {
 
     // 高空球地面投影，方便判断球的落点
     this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.55, 12),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false })
+      new THREE.CircleGeometry(0.55, 10),
+      new THREE.MeshBasicMaterial({ color: 0x122a0d, transparent: true, opacity: 0.28, depthWrite: false })
     );
     this.shadow.rotation.x = -Math.PI / 2;
     this.shadow.position.set(0, 0.02, 0);
@@ -525,10 +593,10 @@ export class Ball {
     if (this.holder) {
       // 门将抱球：球固定在双手之间，跟随门将移动
       const holder = this.holder;
-      this.pos.set(holder.pos.x + holder.facing.x * 0.55, holder.pos.y + holder.facing.y * 0.55);
+      this.pos.set(holder.pos.x + holder.facing.x * 0.5, holder.pos.y + holder.facing.y * 0.5);
       this.vel.set(0, 0);
       this.vy = 0;
-      this.y = 1.32;
+      this.y = 1.4;
       this.mesh.position.set(this.pos.x, this.y, this.pos.y);
       this.shadow.position.set(holder.pos.x, 0.02, holder.pos.y);
       this.shadow.scale.setScalar(1.1);
@@ -553,6 +621,6 @@ export class Ball {
     const height = Math.max(0, this.y - 0.5);
     this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
     this.shadow.scale.setScalar(1 + height * 0.14);
-    this.shadow.material.opacity = Math.max(0.08, 0.28 - height * 0.05);
+    this.shadow.material.opacity = Math.max(0.08, 0.3 - height * 0.05);
   }
 }
