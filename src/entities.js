@@ -57,6 +57,8 @@ export class Player {
     this.tackleCooldown = 0;
     this.tackleDir = new THREE.Vector2();
     this.calling = false;
+    this.dribbling = false;
+    this.anim = { type: 'idle', timer: 0, duration: 0, side: 1 };
 
     const parts = buildPlayerMesh(team, isGoalkeeper);
     this.mesh = parts.group;
@@ -98,21 +100,80 @@ export class Player {
     this.mesh.position.set(x, 0, z);
   }
 
+  playAnimation(type, duration, side = 1) {
+    this.anim.type = type;
+    this.anim.duration = duration;
+    this.anim.timer = duration;
+    this.anim.side = side;
+  }
+
   update(dt, time) {
     this.pos.addScaledVector(this.vel, dt);
-    const sliding = this.tackleTimer > 0;
-    this.mesh.position.set(this.pos.x, sliding ? -0.35 : 0, this.pos.y);
     if (this.vel.lengthSq() > 0.1) {
       this.facing.copy(this.vel).normalize();
     }
     this.mesh.rotation.y = Math.atan2(-this.facing.x, -this.facing.y);
-    this.mesh.rotation.z = sliding ? (this.tackleDir.x >= 0 ? 0.85 : -0.85) : 0;
+
+    if (this.anim.timer > 0) this.anim.timer -= dt;
+    const active = this.anim.timer > 0 ? this.anim.type : 'idle';
+    const phase = active === 'idle' ? 0 : 1 - this.anim.timer / this.anim.duration;
+    const pulse = Math.sin(phase * Math.PI);
 
     const swing = Math.min(this.vel.length() / this.speed, 1) * Math.sin(time * 13) * 0.5;
-    this.leftLeg.rotation.x = swing;
-    this.rightLeg.rotation.x = -swing;
-    this.leftArm.rotation.x = -swing * 0.8;
-    this.rightArm.rotation.x = swing * 0.8;
+    let bodyY = 0;
+    let bodyRoll = 0;
+    let leftLeg = swing;
+    let rightLeg = -swing;
+    let leftArm = -swing * 0.8;
+    let rightArm = swing * 0.8;
+    let leftArmRoll = 0;
+    let rightArmRoll = 0;
+
+    if (this.dribbling && active === 'idle') {
+      bodyY = Math.sin(time * 18) * 0.05;
+      leftLeg = swing * 0.7;
+      rightLeg = -swing * 0.7;
+      bodyRoll = -this.facing.x * 0.05;
+    }
+
+    if (active === 'pass') {
+      rightLeg = -1.2 * pulse;
+      leftLeg = 0.35 * pulse;
+      leftArm = 0.4 * pulse;
+      rightArm = -0.6 * pulse;
+      bodyRoll = -0.12 * pulse;
+    } else if (active === 'shoot') {
+      rightLeg = -1.6 * pulse;
+      leftLeg = 0.6 * pulse;
+      leftArm = 0.7 * pulse;
+      rightArm = -0.9 * pulse;
+      bodyRoll = -0.22 * pulse;
+    } else if (active === 'save') {
+      bodyRoll = this.anim.side * 1.25 * pulse;
+      bodyY = -0.5 * pulse;
+      leftArmRoll = 0.9 * pulse;
+      rightArmRoll = -0.9 * pulse;
+      leftLeg = 0.5 * pulse;
+      rightLeg = -0.5 * pulse;
+    }
+
+    if (this.tackleTimer > 0) {
+      bodyRoll = this.tackleDir.x >= 0 ? 0.9 : -0.9;
+      bodyY = -0.38;
+      leftLeg = -0.9;
+      rightLeg = 0.9;
+      leftArm = -1;
+      rightArm = -1;
+    }
+
+    this.mesh.position.set(this.pos.x, bodyY, this.pos.y);
+    this.mesh.rotation.z = bodyRoll;
+    this.leftLeg.rotation.x = leftLeg;
+    this.rightLeg.rotation.x = rightLeg;
+    this.leftArm.rotation.x = leftArm;
+    this.rightArm.rotation.x = rightArm;
+    this.leftArm.rotation.z = leftArmRoll;
+    this.rightArm.rotation.z = rightArmRoll;
 
     this.marker.visible = this.isHuman;
     if (this.marker.visible) {

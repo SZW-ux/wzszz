@@ -166,6 +166,7 @@ function updateHuman(dt) {
   }
 
   const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
+  if (nearBall) human.dribbling = true;
   if (!nearBall && input.consume('KeyJ')) {
     humanCallTimer = 1.4;
     human.calling = true;
@@ -184,12 +185,12 @@ function updateHuman(dt) {
         return aScore - bScore;
       });
       const mate = mates[0];
-      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red');
+      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 19, 'red', human, 'pass');
       human.kickCooldown = 0.4;
       showToast('传球！', 700);
     }
     if (input.consume('KeyK') || input.consume('Space')) {
-      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32, 'red');
+      kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 32, 'red', human, 'shoot');
       human.kickCooldown = 0.7;
       showToast('射门！', 700);
     }
@@ -211,6 +212,9 @@ function handleBallContact() {
       ball.vel.set(nx * push + player.vel.x * 0.35, nz * push + player.vel.y * 0.35);
       if (ball.vel.length() > 36) ball.vel.setLength(36);
       ball.vy = Math.max(ball.vy, 1.2);
+      if (player.isGoalkeeper && player.anim.timer <= 0) {
+        player.playAnimation('save', 0.45, nx >= 0 ? 1 : -1);
+      }
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
     }
@@ -270,11 +274,11 @@ function completeRestart() {
     const mate = mates[0];
     const targetX = mate ? mate.pos.x : -Math.sign(ball.pos.x) * 10;
     const targetZ = mate ? mate.pos.y : ball.pos.y;
-    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 17, team);
+    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 17, team, taker, 'pass');
   } else if (type === 'corner') {
-    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 12, 23, team);
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 12, 23, team, taker, 'shoot');
   } else {
-    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 25, team);
+    kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 25, team, taker, 'shoot');
   }
 }
 
@@ -315,6 +319,7 @@ function animate() {
   elapsed += dt;
 
   if (state === 'playing') {
+    for (const player of players) player.dribbling = false;
     autoSelectCarrier();
     if (restartState) {
       restartState.timer -= dt;

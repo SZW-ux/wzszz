@@ -20,7 +20,7 @@ function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null) {
+export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, player = null, type = 'pass') {
   const dx = toX - fromX;
   const dz = toZ - fromZ;
   const length = Math.hypot(dx, dz) || 1;
@@ -34,6 +34,7 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null) {
     ball.lastTouchTeam = team;
     ball.lastTouchPlayer = null;
   }
+  if (player) player.playAnimation(type, type === 'shoot' ? 0.45 : 0.3);
 }
 
 export function startTackle(player, targetX, targetZ) {
@@ -119,13 +120,18 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
   const ownGoalZ = -dir * (FIELD.halfLength - 2.2);
   const ballToGoal = Math.abs(ball.pos.y - ownGoalZ);
   const distanceToBall = dist(player.pos, ball.pos);
+  const towardGoal = Math.sign(ball.vel.y) === Math.sign(ownGoalZ - ball.pos.y) && Math.abs(ball.vel.y) > 8;
+
+  if (ballToGoal < 12 && towardGoal && player.anim.timer <= 0) {
+    player.playAnimation('save', 0.5, Math.sign(ball.pos.x - player.pos.x) || 1);
+  }
 
   if (carrier === player && player.kickCooldown <= 0) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
-      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 22, team);
+      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 22, team, player, 'pass');
     } else {
-      kickBall(ball, player.pos.x, player.pos.y, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 24, team);
+      kickBall(ball, player.pos.x, player.pos.y, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 24, team, player, 'pass');
     }
     player.kickCooldown = 0.9;
     setIntent(player, 'recover', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.8);
@@ -158,7 +164,7 @@ function planCarrier(player, team, allPlayers, ball) {
       ? clamp(-Math.sign(opponentKeeper.pos.x || 1) * 3.8, -5, 5)
       : clamp(player.pos.x * 0.2, -4.5, 4.5);
     const power = clamp(24 + goalDistance * 0.42, 25, 34);
-    kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team);
+    kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot');
     player.kickCooldown = 0.9;
     setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.95);
     return;
@@ -171,7 +177,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const lane = laneScore(player.pos, { x: aimX, y: goalZ }, allPlayers, team);
     if (lane > 2.5 && Math.random() < shootChance) {
       const power = clamp(28 + goalDistance * 0.3, 29, 36);
-      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team);
+      kickBall(ball, player.pos.x, player.pos.y, aimX, goalZ, power, team, player, 'shoot');
       player.kickCooldown = 1.1;
       setIntent(player, 'follow', clamp(player.pos.x * 0.5, -10, 10), goalZ - dir * 4, 0.95);
       return;
@@ -183,7 +189,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const callDistance = dist(player.pos, callingMate.pos);
     const callLane = laneScore(player.pos, callingMate.pos, allPlayers, team);
     if (callDistance > 4 && callDistance < 28 && callLane > 1.5) {
-      kickBall(ball, player.pos.x, player.pos.y, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(13 + callDistance * 0.5, 15, 27), team);
+      kickBall(ball, player.pos.x, player.pos.y, callingMate.pos.x + callingMate.vel.x * 0.4, callingMate.pos.y + callingMate.vel.y * 0.4, clamp(13 + callDistance * 0.5, 15, 27), team, player, 'pass');
       player.kickCooldown = 0.6;
       setIntent(player, 'support', player.pos.x - dir * 2, player.pos.y - dir * 2, 0.85);
       return;
@@ -194,7 +200,7 @@ function planCarrier(player, team, allPlayers, ball) {
     const mate = findPassTarget(player, team, allPlayers, dir);
     if (mate) {
       const distance = dist(player.pos, mate.pos);
-      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(13 + distance * 0.5, 15, 27), team);
+      kickBall(ball, player.pos.x, player.pos.y, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(13 + distance * 0.5, 15, 27), team, player, 'pass');
       player.kickCooldown = 0.7;
       setIntent(player, 'support', player.pos.x - dir * 3, player.pos.y - dir * 2, 0.85);
       return;
@@ -351,6 +357,7 @@ function executeIntent(player, ball, dt, team) {
   steer(player, intent.target, dt, intent.scale);
 
   if (intent.type === 'dribble' && dist(player.pos, ball.pos) < 2.2 && player.vel.lengthSq() > 0.5) {
+    player.dribbling = true;
     const speed = player.vel.length();
     const fx = player.vel.x / speed;
     const fz = player.vel.y / speed;
