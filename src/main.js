@@ -83,6 +83,14 @@ function setControlled(player) {
   human.calling = false;
 }
 
+function autoSelectCarrier() {
+  const owner = ball.lastTouchPlayer;
+  if (!owner || owner.team !== 'red' || owner.isGoalkeeper || owner === human) return;
+  if (owner.pos.distanceTo(ball.pos) < 2.4 && ball.vel.length() < 22) {
+    setControlled(owner);
+  }
+}
+
 function switchPlayer(step) {
   const squad = players.filter((player) => player.team === 'red' && !player.isGoalkeeper);
   if (squad.length === 0) return;
@@ -307,6 +315,7 @@ function animate() {
   elapsed += dt;
 
   if (state === 'playing') {
+    autoSelectCarrier();
     if (restartState) {
       restartState.timer -= dt;
       for (const player of players) player.vel.set(0, 0);
