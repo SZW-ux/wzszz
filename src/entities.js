@@ -109,6 +109,8 @@ export class Player {
     this.pos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
     this.facing = new THREE.Vector2(0, team === 'red' ? -1 : 1);
+    // 出球方向（传球/射门）：由玩家的移动方向实时决定
+    this.aim = new THREE.Vector2(0, team === 'red' ? -1 : 1);
     this.speed = isHuman ? 12.8 : isGoalkeeper ? 9.2 : 10.4;
     this.holdTimer = 0;
     this.radius = 0.85;
@@ -250,6 +252,36 @@ export class Player {
     }
     this.chargeBar.visible = false;
     scene.add(this.chargeBar);
+
+    // 贴地瞄准箭头：蓄力时指出这一脚会往哪去（方向 = 移动方向）
+    this.aimArrow = new THREE.Group();
+    this.aimArrowMaterial = new THREE.MeshBasicMaterial({
+      color: 0xfff05a,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+    });
+    const arrowOutlineMaterial = new THREE.MeshBasicMaterial({
+      color: 0x14200f,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    });
+    const outlineShaft = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.04, 2.78), arrowOutlineMaterial);
+    outlineShaft.position.set(0, -0.02, -3.2);
+    const outlineHead = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.04, 1.42), arrowOutlineMaterial);
+    outlineHead.rotation.y = Math.PI / 4;
+    outlineHead.position.set(0, -0.02, -4.85);
+    this.aimArrow.add(outlineShaft, outlineHead);
+
+    const arrowShaft = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 2.6), this.aimArrowMaterial);
+    arrowShaft.position.z = -3.2;
+    const arrowHead = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.05, 1.12), this.aimArrowMaterial);
+    arrowHead.rotation.y = Math.PI / 4;
+    arrowHead.position.z = -4.85;
+    this.aimArrow.add(arrowShaft, arrowHead);
+    this.aimArrow.visible = false;
+    scene.add(this.aimArrow);
 
     scene.add(this.mesh);
   }
@@ -535,6 +567,24 @@ export class Player {
         segment.material.color.setHex(on ? color : 0x2a3a26);
         segment.material.opacity = on ? 0.92 * blink : 0.2;
       }
+    }
+
+    // 贴地瞄准箭头：只在玩家蓄力时出现，指向当前移动方向
+    this.aimArrow.visible = this.isHuman && this.charge.active && this.aim.lengthSq() > 0.001;
+    if (this.aimArrow.visible) {
+      const progress = THREE.MathUtils.clamp(this.charge.progress, 0, 1);
+      this.aimArrow.position.set(this.pos.x, 0.08, this.pos.y);
+      this.aimArrow.rotation.y = Math.atan2(-this.aim.x, -this.aim.y);
+      // 力量越大，箭头探得越远
+      this.aimArrow.scale.set(1, 1, 0.86 + progress * 0.26);
+      this.aimArrowMaterial.opacity = 0.5 + progress * 0.35;
+      const arrowColor =
+        this.charge.type === 'shoot'
+          ? progress > 0.85 ? 0xff5b4d : 0xffa63d
+          : this.charge.type === 'pass'
+            ? 0x8fd8ff
+            : 0xffe066;
+      this.aimArrowMaterial.color.setHex(arrowColor);
     }
 
     if (this.kickCooldown > 0) this.kickCooldown -= dt;

@@ -171,10 +171,13 @@ function setControlled(player) {
     human.tackleTimer = 0;
     human.calling = false;
     human.charge.active = false;
+    human.aimArrow.visible = false;
   }
   for (const item of players) item.isHuman = false;
   player.isHuman = true;
   human = player;
+  // 刚接手时默认瞄准对方球门，一拨方向键就会被移动方向覆盖
+  human.aim.set(0, human.team === 'red' ? -1 : 1);
   humanCallTimer = 0;
   human.calling = false;
   resetCharge();
@@ -222,6 +225,8 @@ function resetMatch() {
     player.diveCooldown = 0;
     player.releaseTimer = 0;
     player.catchCooldown = 0;
+    player.aim.set(0, player.team === 'red' ? -1 : 1);
+    player.aimArrow.visible = false;
   }
   setControlled(players[0]);
   resetCharge();
@@ -284,38 +289,94 @@ document.getElementById('restart-button').addEventListener('click', () => {
   resetMatch();
 });
 
+// ===== 出球方向：完全由移动方向决定 =====
+// 没有输入时沿用最后一次移动方向，所以站着不动也能保持朝向
+function aimDirection() {
+  const aim = human.aim.lengthSq() > 0.001 ? human.aim.clone() : human.facing.clone();
+  if (aim.lengthSq() < 0.001) aim.set(0, human.team === 'red' ? -1 : 1);
+  return aim.normalize();
+}
+
+// 传球对象：只从移动方向正前方的扇形里挑，越正对、越近越优先
+function pickPassTarget(aim, maxDist = 30) {
+  let best = null;
+  let bestScore = Infinity;
+  for (const mate of players) {
+    if (mate.team !== 'red' || mate === human) continue;
+    const dx = mate.pos.x - human.pos.x;
+    const dz = mate.pos.y - human.pos.y;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1.4 || dist > maxDist) continue;
+    const cos = (dx * aim.x + dz * aim.y) / dist;
+    if (cos < 0.26) continue; // 超过约 ±75° 的不算「前方」
+    let score = dist * (1.5 - cos);
+    if (mate.calling) score *= 0.6; // 要球的队友优先给他
+    if (mate.isGoalkeeper) score *= 1.8; // 尽量不往回传给门将
+    if (score < bestScore) {
+      bestScore = score;
+      best = mate;
+    }
+  }
+  return best;
+}
+
+// 射门方向同样取自移动方向；只有本来就大致对着球门时，才把落点收进门框，
+// 避免「明明朝着门跑还打飞」，也保留踢向别处的自由度
+function shotDirection() {
+  const dir = aimDirection();
+  const goalZ = human.team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+  const dz = goalZ - human.pos.y;
+  if (dz * dir.y > 0 && Math.abs(dir.y) > 0.2) {
+    const travel = dz / dir.y;
+    const crossX = human.pos.x + dir.x * travel;
+    const half = FIELD.goalHalfWidth + 0.6;
+    if (Math.abs(crossX) < half + 3.2) {
+      const clamped = THREE.MathUtils.clamp(crossX, -half, half);
+      return new THREE.Vector2(clamped - human.pos.x, dz).normalize();
+    }
+  }
+  return dir;
+}
+
 function releaseKick(key, duration) {
   const action = CHARGE_KEYS[key];
   if (!action) return;
 
   const p = THREE.MathUtils.clamp((duration - 0.05) / CHARGE_MAX, 0, 1);
   const percent = Math.round(p * 100);
-  const mates = players.filter((player) => player.team === 'red' && player !== human);
-  mates.sort((a, b) => {
-    const aScore = a.pos.distanceTo(human.pos) - (a.calling ? 8 : 0);
-    const bScore = b.pos.distanceTo(human.pos) - (b.calling ? 8 : 0);
-    return aScore - bScore;
-  });
+  const aim = aimDirection();
 
-  if (action === 'pass' && mates[0]) {
-    const mate = mates[0];
-    kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 17 + p * 20, 'red', human, 'pass');
+  if (action === 'pass') {
+    const mate = pickPassTarget(aim);
+    const power = 16 + p * 20;
+    if (mate) {
+      const lead = 0.18 + p * 0.3;
+      kickBall(ball, human.pos.x, human.pos.y, mate.pos.x + mate.vel.x * lead, mate.pos.y + mate.vel.y * lead, power, 'red', human, 'pass');
+      showToast(`传球 ${percent}%`, 700);
+    } else {
+      // 前方没有队友：顺着移动方向直塞
+      const reach = 8 + p * 14;
+      kickBall(ball, human.pos.x, human.pos.y, human.pos.x + aim.x * reach, human.pos.y + aim.y * reach, power, 'red', human, 'pass');
+      showToast(`向前直塞 ${percent}%`, 700);
+    }
     human.kickCooldown = 0.4 + p * 0.25;
-    showToast(`传球 ${percent}%`, 700);
   } else if (action === 'loftpass') {
-    const forward = [...mates].sort((a, b) => a.pos.y - b.pos.y)[0];
-    const targetX = forward ? forward.pos.x + forward.vel.x * 0.6 : THREE.MathUtils.clamp(human.pos.x * 0.3, -10, 10);
-    const targetZ = forward ? forward.pos.y + forward.vel.y * 0.6 : -FIELD.halfLength * 0.6;
+    const mate = pickPassTarget(aim, 36);
+    const reach = 13 + p * 16;
+    const targetX = mate ? mate.pos.x + mate.vel.x * 0.5 : human.pos.x + aim.x * reach;
+    const targetZ = mate ? mate.pos.y + mate.vel.y * 0.5 : human.pos.y + aim.y * reach;
     kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, 19 + p * 21, 'red', human, 'pass', 0.9);
     human.kickCooldown = 0.55 + p * 0.25;
     showToast(`高空挑传 ${percent}%`, 850);
   } else if (action === 'shoot') {
-    kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 30 + p * 18, 'red', human, 'shoot');
+    const dir = shotDirection();
+    kickBall(ball, human.pos.x, human.pos.y, human.pos.x + dir.x * 46, human.pos.y + dir.y * 46, 30 + p * 18, 'red', human, 'shoot');
     human.kickCooldown = 0.7 + p * 0.35;
     addShake(0.18 + p * 0.22, 0.2);
     showToast(`射门 ${percent}%`, 700);
   } else if (action === 'loftshot') {
-    kickBall(ball, human.pos.x, human.pos.y, THREE.MathUtils.clamp(human.pos.x * 0.25, -4.5, 4.5), -FIELD.halfLength, 27 + p * 19, 'red', human, 'shoot', 0.7);
+    const dir = shotDirection();
+    kickBall(ball, human.pos.x, human.pos.y, human.pos.x + dir.x * 46, human.pos.y + dir.y * 46, 27 + p * 19, 'red', human, 'shoot', 0.7);
     human.kickCooldown = 0.8 + p * 0.35;
     addShake(0.16 + p * 0.2, 0.2);
     showToast(`挑射 ${percent}%`, 850);
@@ -357,11 +418,11 @@ function updateCharge(dt, canCharge) {
     applyChargeVisual(true, Math.min(1, chargeTime / CHARGE_MAX), CHARGE_KEYS[chargeKey]);
     // 蓄力时放慢脚步，站稳再出脚
     human.vel.multiplyScalar(1 - Math.min(1, dt * 3));
-    // 球稳在脚前，配合脚下蓄力条
+    // 球稳在脚前（朝当前瞄准方向），配合脚下蓄力条与贴地箭头
     if (human.pos.distanceTo(ball.pos) < 2.8 && ball.y < 1.6) {
       const t = Math.min(1, dt * 8);
-      ball.pos.x += (human.pos.x + human.facing.x * 1.55 - ball.pos.x) * t;
-      ball.pos.y += (human.pos.y + human.facing.y * 1.55 - ball.pos.y) * t;
+      ball.pos.x += (human.pos.x + human.aim.x * 1.55 - ball.pos.x) * t;
+      ball.pos.y += (human.pos.y + human.aim.y * 1.55 - ball.pos.y) * t;
       ball.vel.set(0, 0);
       ball.y = 0.5;
       ball.vy = 0;
@@ -384,6 +445,10 @@ function updateHuman(dt) {
   if (length > 0) {
     mx /= length;
     mz /= length;
+    // 传球/射门方向 = 移动方向；手感上就是「往哪跑，球就往哪去」
+    human.aim.set(mx, mz);
+  } else if (human.vel.lengthSq() > 1) {
+    human.aim.copy(human.vel).normalize();
   }
 
   const sprint = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
@@ -753,6 +818,7 @@ window.addEventListener('resize', () => {
 });
 
 animate();
+
 
 
 
