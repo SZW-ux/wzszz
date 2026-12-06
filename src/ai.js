@@ -37,7 +37,7 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
     ball.lastTouchPlayer = null;
   }
   if (player) {
-    const duration = type === 'shoot' ? 0.6 : loft > 0.3 ? 0.36 : 0.3;
+    const duration = type === 'shoot' ? 0.6 : type === 'throw' ? 0.45 : loft > 0.3 ? 0.36 : 0.3;
     player.playAnimation(type, duration);
   }
 }
@@ -45,7 +45,8 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
 // AI 出脚前先蓄力一小段时间，脚下的蓄力条会跟着涨，出脚更有预兆
 export function aiKick(ball, player, toX, toZ, power, team, type = 'pass', loft = 0) {
   if (player.pendingKick) return false;
-  const duration = type === 'shoot' ? (loft > 0.3 ? 0.6 : 0.55) : loft > 0.3 ? 0.46 : 0.34;
+  const duration =
+    type === 'shoot' ? (loft > 0.3 ? 0.6 : 0.55) : type === 'throw' ? 0.5 : loft > 0.3 ? 0.46 : 0.34;
   player.pendingKick = { ball, toX, toZ, power, team, type, loft, timer: duration, duration };
   player.charge.active = true;
   player.charge.progress = 0.15;
@@ -177,22 +178,47 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
   const ownGoalZ = -dir * (FIELD.halfLength - 2.2);
   const ballToGoal = Math.abs(ball.pos.y - ownGoalZ);
   const distanceToBall = dist(player.pos, ball.pos);
-  const towardGoal = Math.sign(ball.vel.y) === Math.sign(ownGoalZ - ball.pos.y) && Math.abs(ball.vel.y) > 8;
 
-  if (ballToGoal < 12 && towardGoal && player.anim.timer <= 0) {
-    player.playAnimation('save', 0.5, Math.sign(ball.pos.x - player.pos.x) || 1);
+  // 抱住球：先稳住观察，随后手抛或大脚开出
+  if (player.holdingBall) {
+    if (player.releaseTimer > 0) {
+      setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
+      return;
+    }
+    const mate = findPassTarget(player, team, allPlayers, dir);
+    ball.holder = null;
+    player.holdingBall = false;
+    player.catchCooldown = 1.1;
+    ball.pos.set(player.pos.x + player.facing.x * 1.1, player.pos.y + player.facing.y * 1.1);
+    ball.y = 0.5;
+    ball.vy = 0;
+    if (mate) {
+      const distance = dist(player.pos, mate.pos);
+      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.35, mate.pos.y + mate.vel.y * 0.35, clamp(14 + distance * 0.5, 16, 26), team, 'throw');
+    } else {
+      aiKick(ball, player, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 22, team, 'throw');
+    }
+    player.kickCooldown = 1.2;
+    setIntent(player, 'recover', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.6);
+    return;
   }
 
-  if (carrier === player && player.kickCooldown <= 0 && player.holdTimer <= 0) {
-    const mate = findPassTarget(player, team, allPlayers, dir);
-    if (mate) {
-      aiKick(ball, player, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 20, team, 'pass');
-    } else {
-      aiKick(ball, player, clamp(player.pos.x * 0.3, -10, 10), dir * 16, 22, team, 'pass');
+  // 射门飞来：预判到球门线的落点，横向飞扑
+  const incoming = Math.abs(ball.vel.y) > 6 && Math.sign(ball.vel.y) === Math.sign(ownGoalZ - ball.pos.y);
+  if (incoming && ballToGoal < 18 && player.anim.timer <= 0 && player.diveCooldown <= 0) {
+    const timeToLine = Math.abs((ownGoalZ - ball.pos.y) / (ball.vel.y || 0.001));
+    const predictedX = ball.pos.x + ball.vel.x * Math.min(timeToLine, 1.2);
+    const offset = predictedX - player.pos.x;
+    if (Math.abs(offset) > 0.8) {
+      const side = Math.sign(offset);
+      player.diveDir.set(side, 0);
+      player.diveSpeed = clamp(Math.abs(offset) / 0.42, player.speed * 0.7, player.speed * 1.2);
+      player.diveTimer = 0.42;
+      player.diveCooldown = 1.2;
+      player.playAnimation('dive', 0.58, side);
+      setIntent(player, 'dive', predictedX, player.pos.y, 1);
+      return;
     }
-    player.kickCooldown = 1.3;
-    setIntent(player, 'recover', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.65);
-    return;
   }
 
   let closestTeammate = Infinity;
@@ -200,10 +226,19 @@ function planGoalkeeper(player, team, allPlayers, ball, carrier) {
     if (mate.team === team && mate !== player) closestTeammate = Math.min(closestTeammate, dist(mate.pos, ball.pos));
   }
 
-  if (ballToGoal < 7 && distanceToBall < closestTeammate - 1 && player.kickCooldown <= 0) {
+  if (ballToGoal < 8 && distanceToBall < closestTeammate - 1 && player.kickCooldown <= 0) {
+    // 出击扑脚下球：低身下扑，靠近后由触球逻辑抱住
+    if (distanceToBall < 4.5 && ball.y < 1.4 && player.anim.timer <= 0) {
+      player.playAnimation('smother', 0.45, Math.sign(ball.pos.x - player.pos.x) || 1);
+    }
     const lead = clamp(distanceToBall / (player.speed * 1.3), 0, 0.4);
     setIntent(player, 'rush', ball.pos.x + ball.vel.x * lead, ball.pos.y + ball.vel.y * lead, 0.9);
     return;
+  }
+
+  // 已经在门线上且来不及飞扑时，做快速侧身扑救动作
+  if (ballToGoal < 12 && incoming && player.anim.timer <= 0) {
+    player.playAnimation('save', 0.42, Math.sign(ball.pos.x - player.pos.x) || 1);
   }
 
   setIntent(player, 'guard', clamp(ball.pos.x * 0.6, -FIELD.goalHalfWidth + 1, FIELD.goalHalfWidth - 1), ownGoalZ, 0.7);
@@ -461,6 +496,13 @@ function executeIntent(player, ball, dt, team, aerial = false) {
 
   if (player.tackleTimer > 0) {
     player.vel.copy(player.tackleDir).multiplyScalar(player.speed * 1.55);
+    return;
+  }
+
+  // 飞扑：横向蹬出，末段逐渐减速落地
+  if (player.diveTimer > 0 && player.diveDir.lengthSq() > 0.01) {
+    const decay = Math.min(1, player.diveTimer / 0.16);
+    player.vel.copy(player.diveDir).multiplyScalar((player.diveSpeed || player.speed) * decay);
     return;
   }
 

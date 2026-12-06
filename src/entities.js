@@ -35,6 +35,13 @@ function buildPlayerMesh(team, isGoalkeeper) {
   const rightArm = part(0.32, 1.05, 0.32, shirt, 0.83, 1.95, 0);
   group.add(leftArm, rightArm);
 
+  if (isGoalkeeper) {
+    // 门将白色手套，挂在手臂末端，随手臂动作一起摆动
+    for (const arm of [leftArm, rightArm]) {
+      arm.add(part(0.4, 0.36, 0.4, 0xf4f4f4, 0, -0.66, 0));
+    }
+  }
+
   group.add(part(0.85, 0.85, 0.85, SKIN, 0, 2.92, 0));
   group.add(part(0.92, 0.22, 0.92, 0x3a2a1c, 0, 3.4, 0));
 
@@ -63,6 +70,14 @@ export class Player {
     this.calling = false;
     this.dribbling = false;
     this.hasBall = false;
+    // 门将状态：飞扑、抱球、出手冷却
+    this.diveTimer = 0;
+    this.diveCooldown = 0;
+    this.diveSpeed = 0;
+    this.diveDir = new THREE.Vector2();
+    this.holdingBall = false;
+    this.releaseTimer = 0;
+    this.catchCooldown = 0;
     this.anim = { type: 'idle', timer: 0, duration: 0, side: 1 };
     // 蓄力状态：玩家长按按键、AI 出脚前的助跑蓄力都写在这里，用于脚下的蓄力条
     this.charge = { active: false, progress: 0, type: 'pass' };
@@ -198,9 +213,14 @@ export class Player {
     this.mesh.rotation.y = Math.atan2(-this.facing.x, -this.facing.y);
 
     if (this.anim.timer > 0) this.anim.timer -= dt;
-    const active = this.anim.timer > 0 ? this.anim.type : 'idle';
-    const phase = active === 'idle' ? 0 : 1 - this.anim.timer / this.anim.duration;
+    let active = this.anim.timer > 0 ? this.anim.type : 'idle';
+    // 抱球时持续保持抱球姿态；门将无其他动作时进入守门准备姿态
+    if (this.holdingBall) active = 'hold';
+    else if (active === 'idle' && this.isGoalkeeper) active = 'ready';
+    const loopPose = active === 'idle' || active === 'ready' || active === 'hold';
+    const phase = loopPose ? 0 : 1 - this.anim.timer / this.anim.duration;
     const pulse = Math.sin(phase * Math.PI);
+    let bodyX = 0;
 
     const swing = Math.min(this.vel.length() / this.speed, 1) * Math.sin(time * 13) * 0.5;
     let bodyY = 0;
@@ -275,6 +295,109 @@ export class Player {
       rightArmRoll = -0.9 * pulse;
       leftLeg = 0.5 * pulse;
       rightLeg = -0.5 * pulse;
+    } else if (active === 'dive') {
+      // 飞扑：蹬地蓄力 → 横身腾空 → 落地缓冲
+      const side = this.anim.side;
+      const blend = THREE.MathUtils.lerp;
+      const ease = (t) => t * t * (3 - 2 * t);
+      if (phase < 0.2) {
+        const t = ease(phase / 0.2);
+        bodyY = blend(0, -0.32, t);
+        bodyRoll = side * 0.26 * t;
+        leftLeg = blend(0, 0.7, t);
+        rightLeg = blend(0, -0.7, t);
+        leftArm = blend(0, -0.6, t);
+        rightArm = blend(0, -0.6, t);
+        leftArmRoll = blend(0, 0.3, t);
+        rightArmRoll = blend(0, -0.3, t);
+      } else if (phase < 0.62) {
+        const t = ease((phase - 0.2) / 0.42);
+        bodyY = blend(-0.32, 0.5, t);
+        bodyRoll = side * blend(0.26, 1.5, t);
+        bodyX = side * 0.55 * t;
+        leftLeg = blend(0.7, 0.3, t);
+        rightLeg = blend(-0.7, -0.2, t);
+        leftArm = -1.15;
+        rightArm = -1.15;
+        leftArmRoll = side > 0 ? -0.55 : 1.35;
+        rightArmRoll = side > 0 ? -1.35 : 0.55;
+      } else {
+        const t = ease((phase - 0.62) / 0.38);
+        bodyY = blend(0.5, 0, t);
+        bodyRoll = side * blend(1.5, 0, t);
+        bodyX = side * blend(0.55, 0, t);
+        leftArm = blend(-1.15, 0, t);
+        rightArm = blend(-1.15, 0, t);
+        leftArmRoll = blend(side > 0 ? -0.55 : 1.35, 0, t);
+        rightArmRoll = blend(side > 0 ? -1.35 : 0.55, 0, t);
+      }
+    } else if (active === 'catch') {
+      // 抱球瞬间：重心下沉、双臂前伸合拢把球抱住
+      const t = pulse;
+      bodyY = -0.12 - 0.2 * t;
+      bodyRoll = -this.anim.side * 0.1 * t;
+      leftArm = 1.1 + 0.4 * t;
+      rightArm = 1.1 + 0.4 * t;
+      leftArmRoll = 0.4;
+      rightArmRoll = -0.4;
+      leftLeg = 0.3 * t;
+      rightLeg = -0.3 * t;
+    } else if (active === 'hold') {
+      // 抱球站立：球抱在胸前，身体轻微起伏
+      bodyY = -0.1 + Math.sin(time * 3) * 0.035;
+      leftArm = 1.5;
+      rightArm = 1.5;
+      leftArmRoll = 0.34;
+      rightArmRoll = -0.34;
+      leftLeg = 0.14;
+      rightLeg = -0.14;
+    } else if (active === 'punch') {
+      // 单拳托出：手臂上抬向外把球打出
+      const t = pulse;
+      rightArm = 2.3 * t;
+      leftArm = 0.8 * t;
+      rightArmRoll = -0.45 * t;
+      leftArmRoll = 0.25 * t;
+      bodyY = 0.22 * t;
+      bodyRoll = -this.anim.side * 0.18 * t;
+      leftLeg = -0.25 * t;
+      rightLeg = 0.25 * t;
+    } else if (active === 'throw') {
+      // 手抛球：收臂后摆蓄力 → 甩臂出手
+      if (phase < 0.4) {
+        const t = phase / 0.4;
+        rightArm = -1.05 * t;
+        leftArm = 1 * t;
+        bodyRoll = 0.14 * t;
+        bodyY = -0.06 * t;
+      } else {
+        const t = (phase - 0.4) / 0.6;
+        rightArm = THREE.MathUtils.lerp(-1.05, 2.05, t);
+        leftArm = THREE.MathUtils.lerp(1, 0.5, t);
+        bodyRoll = THREE.MathUtils.lerp(0.14, -0.14, t);
+        bodyY = THREE.MathUtils.lerp(-0.06, 0, t);
+      }
+    } else if (active === 'smother') {
+      // 出击扑脚下球：低身下扑把球按住
+      const t = pulse;
+      bodyY = -0.5 * t;
+      bodyRoll = this.anim.side * 0.7 * t;
+      leftArm = 1.25 * t;
+      rightArm = 1.25 * t;
+      leftArmRoll = 0.5 * t;
+      rightArmRoll = -0.5 * t;
+      leftLeg = 0.6 * t;
+      rightLeg = -0.6 * t;
+    } else if (active === 'ready') {
+      // 门将准备姿态：屈膝、张臂、随球小幅晃动
+      bodyY = -0.15 + Math.sin(time * 2.4) * 0.03;
+      bodyRoll = Math.sin(time * 1.7) * 0.06;
+      leftArm = 0.38;
+      rightArm = 0.38;
+      leftArmRoll = 0.58 + Math.sin(time * 2.2) * 0.07;
+      rightArmRoll = -0.58 - Math.sin(time * 2.2) * 0.07;
+      leftLeg = 0.24;
+      rightLeg = -0.24;
     }
 
     if (this.tackleTimer > 0) {
@@ -286,7 +409,7 @@ export class Player {
       rightArm = -1;
     }
 
-    this.mesh.position.set(this.pos.x, bodyY, this.pos.y);
+    this.mesh.position.set(this.pos.x + bodyX, bodyY, this.pos.y);
     this.mesh.rotation.z = bodyRoll;
     this.leftLeg.rotation.x = leftLeg;
     this.rightLeg.rotation.x = rightLeg;
@@ -350,6 +473,10 @@ export class Player {
     if (this.tackleTimer > 0) this.tackleTimer -= dt;
     if (this.tackleCooldown > 0) this.tackleCooldown -= dt;
     if (this.holdTimer > 0) this.holdTimer -= dt;
+    if (this.diveTimer > 0) this.diveTimer -= dt;
+    if (this.diveCooldown > 0) this.diveCooldown -= dt;
+    if (this.releaseTimer > 0) this.releaseTimer -= dt;
+    if (this.catchCooldown > 0) this.catchCooldown -= dt;
   }
 }
 
@@ -362,6 +489,8 @@ export class Ball {
     this.radius = 0.5;
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
+    // 被门将抱在手里时指向门将，跳过常规物理
+    this.holder = null;
 
     this.mesh = new THREE.Mesh(
       new THREE.BoxGeometry(0.9, 0.9, 0.9),
@@ -387,11 +516,26 @@ export class Ball {
     this.vy = 0;
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
+    this.holder = null;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
 
   update(dt) {
+    if (this.holder) {
+      // 门将抱球：球固定在双手之间，跟随门将移动
+      const holder = this.holder;
+      this.pos.set(holder.pos.x + holder.facing.x * 0.55, holder.pos.y + holder.facing.y * 0.55);
+      this.vel.set(0, 0);
+      this.vy = 0;
+      this.y = 1.32;
+      this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+      this.shadow.position.set(holder.pos.x, 0.02, holder.pos.y);
+      this.shadow.scale.setScalar(1.1);
+      this.shadow.material.opacity = 0.2;
+      return;
+    }
+
     this.pos.addScaledVector(this.vel, dt);
     this.vel.multiplyScalar(Math.exp(-1.35 * dt));
 

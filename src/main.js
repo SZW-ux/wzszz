@@ -125,6 +125,7 @@ function switchPlayer(step) {
 function resetMatch() {
   redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
   blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
+  ball.holder = null;
   ball.reset();
   resetAI();
   for (const player of players) {
@@ -139,6 +140,11 @@ function resetMatch() {
     player.charge.active = false;
     player.charge.progress = 0;
     player.chargeBar.visible = false;
+    player.holdingBall = false;
+    player.diveTimer = 0;
+    player.diveCooldown = 0;
+    player.releaseTimer = 0;
+    player.catchCooldown = 0;
   }
   setControlled(players[0]);
   resetCharge();
@@ -314,13 +320,26 @@ function updateHuman(dt) {
 }
 
 function handleBallContact() {
-  if (ball.y > 1.6) return;
+  if (ball.y > 1.6 || ball.holder) return;
   for (const player of players) {
     const dx = ball.pos.x - player.pos.x;
     const dz = ball.pos.y - player.pos.y;
     const distance = Math.hypot(dx, dz);
     const minDistance = player.radius + ball.radius;
     if (distance < minDistance && distance > 0.001) {
+      // 门将：慢球/扑救路线上的球直接抱住，大力射门则单拳托出
+      if (player.isGoalkeeper && player.kickCooldown <= 0 && player.tackleTimer <= 0 && player.catchCooldown <= 0) {
+        const speed = ball.vel.length();
+        const lunging = player.diveTimer > 0 || player.vel.length() > 5;
+        if (speed < 17 || lunging) {
+          keeperCatch(player, lunging && speed < 17 ? 'smother' : 'catch');
+          if (player.team === 'blue') showToast(lunging ? '门将扑住脚下球！' : '门将抱球！', 800);
+          continue;
+        }
+        keeperParry(player);
+        if (player.team === 'blue') showToast('门将托出！', 800);
+        continue;
+      }
       const nx = dx / distance;
       const nz = dz / distance;
       ball.pos.x = player.pos.x + nx * minDistance;
@@ -329,16 +348,46 @@ function handleBallContact() {
       ball.vel.set(nx * push + player.vel.x * 0.35, nz * push + player.vel.y * 0.35);
       if (ball.vel.length() > 36) ball.vel.setLength(36);
       ball.vy = Math.max(ball.vy, 1.2);
-      if (player.isGoalkeeper && player.anim.timer <= 0) {
-        player.playAnimation('save', 0.45, nx >= 0 ? 1 : -1);
-      }
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
     }
   }
 }
 
+// 门将把球抱在手里，稍后由 AI 决定手抛或脚下开出
+function keeperCatch(keeper, animType = 'catch') {
+  keeper.holdingBall = true;
+  keeper.holdTimer = 0;
+  keeper.releaseTimer = 0.9 + Math.random() * 0.5;
+  keeper.kickCooldown = 0.6;
+  keeper.playAnimation(animType, animType === 'smother' ? 0.5 : 0.45, Math.sign(keeper.pos.x - ball.pos.x) || 1);
+  ball.holder = keeper;
+  ball.vel.set(0, 0);
+  ball.vy = 0;
+  ball.y = 1.32;
+  ball.lastTouchTeam = keeper.team;
+  ball.lastTouchPlayer = keeper;
+}
+
+// 门将把大力射门单拳托出：球被挡向边线，速度明显衰减
+function keeperParry(keeper) {
+  const side = Math.sign(ball.pos.x - keeper.pos.x) || 1;
+  const pushZ = keeper.team === 'red' ? -1 : 1;
+  const nx = side * 0.85;
+  const nz = pushZ * 0.55;
+  const length = Math.hypot(nx, nz) || 1;
+  ball.pos.set(keeper.pos.x + (nx / length) * 1.4, keeper.pos.y + (nz / length) * 1.4);
+  ball.vel.set((nx / length) * 21, (nz / length) * 21);
+  ball.vy = 3.5;
+  ball.y = Math.max(ball.y, 1);
+  ball.lastTouchTeam = keeper.team;
+  ball.lastTouchPlayer = keeper;
+  keeper.playAnimation('punch', 0.45, Math.sign(side));
+  keeper.kickCooldown = 0.5;
+}
+
 function handleAerialBall() {
+  if (ball.holder) return;
   if (ball.y <= 1.6 || ball.y > 4.6) return;
   let best = null;
   let bestDistance = Infinity;
@@ -353,27 +402,23 @@ function handleAerialBall() {
   if (!best || best.anim.timer > 0 || best.kickCooldown > 0) return;
 
   if (best.isGoalkeeper) {
-    // 门将跳起摘下高球，随即分给最近的队友
-    const mates = players.filter((player) => player.team === best.team && player !== best);
-    mates.sort((a, b) => a.pos.distanceTo(best.pos) - b.pos.distanceTo(best.pos));
-    const mate = mates[0];
-    best.playAnimation('save', 0.5, Math.sign(ball.pos.x - best.pos.x) || 1);
-    ball.pos.copy(best.pos);
-    ball.y = 0.5;
-    ball.vy = 0;
-    if (mate) {
-      const dx = mate.pos.x - best.pos.x;
-      const dz = mate.pos.y - best.pos.y;
-      const length = Math.hypot(dx, dz) || 1;
-      ball.vel.set((dx / length) * 17, (dz / length) * 17);
-      ball.vy = 3;
-    } else {
-      ball.vel.set(0, 0);
+    // 门将处理高球：大力来球单拳托出，抛物线/传中球跳起抱住
+    const speed = ball.vel.length();
+    if (speed > 22) {
+      best.playAnimation('punch', 0.45, Math.sign(ball.pos.x - best.pos.x) || 1);
+      const side = Math.sign(ball.pos.x - best.pos.x) || 1;
+      const pushZ = best.team === 'red' ? -1 : 1;
+      ball.vel.set(side * 17, pushZ * 13);
+      ball.vy = 2.5;
+      ball.y = Math.max(ball.y, 2);
+      ball.lastTouchTeam = best.team;
+      ball.lastTouchPlayer = best;
+      best.kickCooldown = 0.5;
+      if (best.team === 'blue') showToast('门将托出横梁！', 850);
+      return;
     }
-    ball.lastTouchTeam = best.team;
-    ball.lastTouchPlayer = best;
-    best.kickCooldown = 0.5;
-    showToast('门将摘球！', 800);
+    keeperCatch(best, 'catch');
+    if (best.team === 'blue') showToast('门将摘球！', 800);
     return;
   }
 
@@ -395,7 +440,7 @@ function handleAerialBall() {
 }
 
 function handleTackles() {
-  if (ball.y > 1.6) return;
+  if (ball.y > 1.6 || ball.holder) return;
   for (const player of players) {
     if (player.tackleTimer <= 0) continue;
     if (player.pos.distanceTo(ball.pos) < 2) {
@@ -413,7 +458,9 @@ function beginRestart(type, team, x, z) {
   for (const player of players) {
     player.pendingKick = null;
     player.charge.active = false;
+    player.holdingBall = false;
   }
+  ball.holder = null;
   let candidates = players.filter((player) => player.team === team);
   if (type === 'goalkick') {
     candidates = candidates.filter((player) => player.isGoalkeeper);
@@ -463,6 +510,7 @@ function completeRestart() {
 }
 
 function checkBall() {
+  if (ball.holder) return;
   const absX = Math.abs(ball.pos.x);
   const absZ = Math.abs(ball.pos.y);
   const inGoalMouth = absX < FIELD.goalHalfWidth;
@@ -554,3 +602,4 @@ window.addEventListener('resize', () => {
 });
 
 animate();
+
