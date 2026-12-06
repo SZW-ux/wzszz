@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
-import { updateAI, kickBall } from './ai.js';
+import { updateAI, kickBall, resetAI } from './ai.js';
 
 const app = document.getElementById('app');
 const hud = document.getElementById('hud');
@@ -74,6 +74,7 @@ function resetMatch() {
   redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
   blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
   ball.reset();
+  resetAI();
   restartState = null;
   state = 'playing';
   startScreen.classList.add('hidden');
