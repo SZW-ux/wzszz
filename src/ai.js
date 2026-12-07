@@ -204,6 +204,33 @@ function findPassTarget(player, team, allPlayers, dir) {
   return best;
 }
 
+// 门将出球选人：安全/开阔打底，叠随机扰动并压低上一位接球人，
+// 让每次开球换一个队友，避免总朝同一方向扔。
+function chooseKeeperOutlet(player, team, allPlayers, dir, short) {
+  let best = null;
+  let bestScore = -Infinity;
+  for (const mate of allPlayers) {
+    if (mate.team !== team || mate === player || mate.isGoalkeeper) continue;
+    const d = dist(player.pos, mate.pos);
+    if (short ? (d < 4 || d > 24) : (d < 8 || d > 52)) continue;
+    const open = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 9);
+    const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
+    const ahead = (mate.pos.y - player.pos.y) * dir;
+    const call = mate.calling ? (mate.isHuman ? 2 : 1) : 0;
+    // 短传优先安全开阔；大脚压低「谁最靠前」的权重，让中后场队友也有机会
+    let score = short
+      ? open * 1.0 + lane * 1.1 + call * 2 - d * 0.12 + Math.min(ahead, 12) * 0.25
+      : Math.min(ahead, 26) * 0.22 + open * 0.9 + lane * 0.6 - d * 0.03;
+    score += Math.random() * 3.4;
+    if (mate === player.lastOutlet) score -= 5;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { mate, d, open, lane };
+    }
+  }
+  return best;
+}
+
 function planGoalkeeper(player, team, allPlayers, ball) {
   if (player.pendingKick) return;
   const dir = dirOf(team);
@@ -228,43 +255,38 @@ function planGoalkeeper(player, team, allPlayers, ball) {
       setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
       return;
     }
-    const mate = findPassTarget(player, team, allPlayers, dir);
-    const mateDistance = mate ? dist(player.pos, mate.pos) : Infinity;
-    const mateLane = mate ? laneScore(player.pos, mate.pos, allPlayers, team) : 0;
-    const mateOpen = mate ? nearestOpponentDistance(mate.pos, allPlayers, team) : 0;
-    // 队友被盯死、传球线被挡住就不硬塞，直接大脚踢上去
-    const shortThrow = !!mate && mateDistance < 24 && mateLane > 2.2 && mateOpen > 3.2;
-    let targetX;
-    let targetZ;
-    if (shortThrow) {
-      targetX = mate.pos.x + mate.vel.x * 0.35;
-      targetZ = mate.pos.y + mate.vel.y * 0.35;
-    } else {
-      // 大脚找最靠前、身边最空的队友；一个都不空就踢向中场空当
-      let best = null;
-      let bestScore = -Infinity;
-      for (const option of allPlayers) {
-        if (option.team !== team || option === player) continue;
-        const openness = Math.min(nearestOpponentDistance(option.pos, allPlayers, team), 10);
-        const ahead = (option.pos.y - player.pos.y) * dir;
-        const score = ahead * 0.7 + openness * 0.8;
-        if (score > bestScore) {
-          bestScore = score;
-          best = option;
-        }
+    const shortOut = chooseKeeperOutlet(player, team, allPlayers, dir, true);
+    // 队友被盯死、传球线被挡住就不硬塞，改大脚找另一名队友
+    // 五人制场地小，传球线净空常只有 1~2 米，门槛别卡太死，否则门将永远只会大脚
+    const canThrow = !!shortOut && shortOut.d < 22 && shortOut.lane > 1.2 && shortOut.open > 2.4;
+    // 约三分之一主动改大脚找前场，避免总在手抛给两个后卫之间来回
+    const wantLong = Math.random() < 0.34;
+    const useThrow = canThrow && !wantLong;
+    const pick = useThrow ? shortOut : chooseKeeperOutlet(player, team, allPlayers, dir, false);
+    if (pick) {
+      const mate = pick.mate;
+      player.lastOutlet = mate;
+      const lead = useThrow ? 0.35 : 0.5;
+      const spread = useThrow ? 0.9 : 2.2;
+      const targetX = mate.pos.x + mate.vel.x * lead + (Math.random() - 0.5) * spread;
+      const targetZ = mate.pos.y + mate.vel.y * lead;
+      const power = useThrow
+        ? clamp(16 + pick.d * 1.5, 22, 42)
+        : clamp(36 + Math.abs(targetZ - player.pos.y) * 0.9, 46, 64);
+      const loft = useThrow ? 0.34 : 0.72;
+      const type = useThrow ? 'throw' : 'shoot';
+      // 球先留在手里完成蓄力动作，pendingKick 到点才真正出手
+      if (aiKick(ball, player, targetX, targetZ, power, team, type, loft)) {
+        player.pendingKick.fromKeeper = true;
+        player.pendingKick.handRelease = useThrow;
+        setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
       }
-      targetX = best ? best.pos.x + best.vel.x * 0.5 : clamp(player.pos.x * 0.25, -8, 8);
-      targetZ = best ? best.pos.y + best.vel.y * 0.5 : dir * 19;
+      return;
     }
-    const power = shortThrow
-      ? clamp(16 + mateDistance * 1.5, 22, 42)
-      : clamp(36 + Math.abs(targetZ - player.pos.y) * 0.9, 46, 64);
-    const loft = shortThrow ? 0.34 : 0.72;
-    const type = shortThrow ? 'throw' : 'shoot';
-    // 球先留在手里完成蓄力动作，pendingKick 到点才真正出手
-    if (aiKick(ball, player, targetX, targetZ, power, team, type, loft)) {
+    // 极端情况一个队友都够不到：大脚踢向随机一侧的前场空当
+    if (aiKick(ball, player, (Math.random() - 0.5) * 16, dir * 20, 54, team, 'shoot', 0.72)) {
       player.pendingKick.fromKeeper = true;
-      player.pendingKick.handRelease = shortThrow;
+      player.lastOutlet = null;
       setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
     }
     return;
