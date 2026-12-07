@@ -529,7 +529,7 @@ function updateCharge(dt, canCharge) {
       ball.pos.x += (human.pos.x + human.aim.x * 1.55 - ball.pos.x) * t;
       ball.pos.y += (human.pos.y + human.aim.y * 1.55 - ball.pos.y) * t;
       ball.vel.set(0, 0);
-      ball.y = 0.5;
+      ball.y = ball.radius;
       ball.vy = 0;
     }
   } else {
@@ -588,7 +588,7 @@ function updateHuman(dt) {
       ball.pos.x = human.pos.x + (human.vel.x / speed) * 1.35;
       ball.pos.y = human.pos.y + (human.vel.y / speed) * 1.35;
       ball.vel.set(human.vel.x * 0.96, human.vel.y * 0.96);
-      ball.y = 0.5;
+      ball.y = ball.radius;
       ball.vy = 0;
       ball.lastTouchTeam = 'red';
       ball.lastTouchPlayer = human;
@@ -679,7 +679,7 @@ function handleBallContact() {
         // 卸掉大部分来球速度，只留一点点前窜，接着就能带球
         ball.vel.set(player.vel.x * 0.5 + nx * 1.8, player.vel.y * 0.5 + nz * 1.8);
         ball.vy = 0;
-        ball.y = 0.5;
+        ball.y = ball.radius;
         ball.clearShield();
         ball.lastTouchTeam = player.team;
         ball.lastTouchPlayer = player;
@@ -903,7 +903,7 @@ function beginRestart(type, team, x, z) {
   ball.clearShield();
   ball.vel.set(0, 0);
   ball.vy = 0;
-  ball.y = 0.5;
+  ball.y = ball.radius;
 
   // 球门球：直接把球交到门将手里，红队由玩家手抛/开大脚，蓝队交给 AI
   if (type === 'goalkick') {
@@ -925,7 +925,7 @@ function beginRestart(type, team, x, z) {
   const aim = restartAim(type, team, x, z);
   ball.pos.set(x, z);
   ball.vel.set(0, 0);
-  ball.y = 0.5;
+  ball.y = ball.radius;
   ball.vy = 0;
   ball.lastTouchTeam = team;
   ball.mesh.position.set(x, ball.y, z);

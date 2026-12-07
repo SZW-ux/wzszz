@@ -298,7 +298,7 @@ function planGoalkeeper(player, team, allPlayers, ball) {
   if (ball.y > 1.6) {
     const gravity = 20;
     const fall =
-      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - 0.5)))) / gravity;
+      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - ball.radius)))) / gravity;
     const landX = ball.pos.x + ball.vel.x * fall * 0.85;
     const landZ = ball.pos.y + ball.vel.y * fall * 0.85;
     const inBox = Math.abs(landZ - ownGoalZ) < 8.5 && Math.abs(landX) < mouthX + 5;
@@ -632,7 +632,7 @@ function executeIntent(player, ball, dt, team, aerial = false) {
       ball.pos.x += (player.pos.x + player.facing.x * 1.55 - ball.pos.x) * Math.min(1, dt * 8);
       ball.pos.y += (player.pos.y + player.facing.y * 1.55 - ball.pos.y) * Math.min(1, dt * 8);
       ball.vel.set(0, 0);
-      ball.y = 0.5;
+      ball.y = ball.radius;
       ball.vy = 0;
       ball.lastTouchTeam = team;
       ball.lastTouchPlayer = player;
@@ -650,7 +650,7 @@ function executeIntent(player, ball, dt, team, aerial = false) {
     ball.pos.x = player.pos.x + fx * 1.45;
     ball.pos.y = player.pos.y + fz * 1.45;
     ball.vel.set(player.vel.x * 0.98, player.vel.y * 0.98);
-    ball.y = 0.5;
+    ball.y = ball.radius;
     ball.vy = 0;
     ball.lastTouchTeam = team;
     ball.lastTouchPlayer = player;
@@ -692,7 +692,7 @@ export function updateAI(players, ball, dt) {
   if (aerial) {
     const gravity = 20;
     const fallTime =
-      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - 0.5)))) / gravity;
+      (ball.vy + Math.sqrt(Math.max(0, ball.vy * ball.vy + 2 * gravity * Math.max(0, ball.y - ball.radius)))) / gravity;
     planningBall = {
       pos: new THREE.Vector2(
         ball.pos.x + ball.vel.x * fallTime * 0.85,

@@ -3,6 +3,8 @@ import { partTexture, headTextures, ballTexture } from './textures.js';
 import { FIELD } from './world.js';
 
 const SHOE = 0x1d1f26;
+// 足球半径：球员肩高约 1.7，直径 0.6 大约是半个身宽，看着比人小一圈
+export const BALL_RADIUS = 0.3;
 
 // 每个球员一套外观，肤色发型错开，场上 10 个人不会像同一个模子刻出来的
 const LOOKS = [
@@ -1142,9 +1144,9 @@ export class Ball {
     this.pos = new THREE.Vector2(0, 0);
     this.prevPos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
-    this.y = 0.5;
+    this.radius = BALL_RADIUS;
+    this.y = this.radius;
     this.vy = 0;
-    this.radius = 0.5;
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
     // 被门将抱在手里时指向门将，跳过常规物理
@@ -1158,6 +1160,9 @@ export class Ball {
     this.protectTeam = null;
     this.protectRadius = 0;
     this.protectOrigin = new THREE.Vector2();
+    // 上一帧位置，用来算滚动的转角
+    this._lastX = 0;
+    this._lastZ = 0;
 
     this.mesh = new THREE.Mesh(
       new THREE.SphereGeometry(this.radius * 2, 24, 16),
@@ -1168,7 +1173,7 @@ export class Ball {
 
     // 高空球地面投影，方便判断球的落点
     this.shadow = new THREE.Mesh(
-      new THREE.CircleGeometry(0.55, 20),
+      new THREE.CircleGeometry(this.radius * 1.15, 20),
       new THREE.MeshBasicMaterial({ color: 0x122a0d, transparent: true, opacity: 0.28, depthWrite: false })
     );
     this.shadow.rotation.x = -Math.PI / 2;
@@ -1179,7 +1184,7 @@ export class Ball {
   reset() {
     this.pos.set(0, 0);
     this.vel.set(0, 0);
-    this.y = 0.5;
+    this.y = this.radius;
     this.vy = 0;
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
@@ -1187,6 +1192,8 @@ export class Ball {
     this.frozen = false;
     this.inNet = false;
     this.clearShield();
+    this._lastX = 0;
+    this._lastZ = 0;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
   }
@@ -1225,6 +1232,7 @@ export class Ball {
       this.vy = 0;
       this.y = 1.15;
       this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+      this._markRolled();
       this.shadow.position.set(holder.pos.x, 0.02, holder.pos.y);
       this.shadow.scale.setScalar(1.1);
       this.shadow.material.opacity = 0.2;
@@ -1236,6 +1244,7 @@ export class Ball {
       this.vel.set(0, 0);
       this.vy = 0;
       this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+      this._markRolled();
       this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
       this.shadow.scale.setScalar(1);
       this.shadow.material.opacity = 0.3;
@@ -1249,12 +1258,12 @@ export class Ball {
     const speed = this.vel.length();
     const decay = this.inNet ? 4.4 : this.y > 0.9 ? 0.28 : 0.72;
     this.vel.multiplyScalar(Math.exp(-decay * dt));
-    if (speed < 1.2 && this.y <= 0.6) this.vel.set(0, 0);
+    if (speed < 1.2 && this.y <= this.radius * 1.2) this.vel.set(0, 0);
 
     this.vy -= 20 * dt;
     this.y += this.vy * dt;
-    if (this.y < 0.5) {
-      this.y = 0.5;
+    if (this.y < this.radius) {
+      this.y = this.radius;
       this.vy = Math.abs(this.vy) > 1.5 ? -this.vy * 0.45 : 0;
     }
 
@@ -1262,17 +1271,31 @@ export class Ball {
     this.constrainNet();
 
     this.mesh.position.set(this.pos.x, this.y, this.pos.y);
-    // 滚动：绕「垂直于行进方向」的水平轴转，转过的弧长等于走过的距离
-    const rollSpeed = this.vel.length();
-    if (rollSpeed > 0.02) {
-      _rollAxis.set(this.vel.y, 0, -this.vel.x).normalize();
-      this.mesh.rotateOnWorldAxis(_rollAxis, (rollSpeed * dt) / this.radius);
-    }
+    this.roll();
 
-    const height = Math.max(0, this.y - 0.5);
+    const height = Math.max(0, this.y - this.radius);
     this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
     this.shadow.scale.setScalar(1 + height * 0.14);
     this.shadow.material.opacity = Math.max(0.08, 0.3 - height * 0.05);
+  }
+
+  // 滚动：用这一帧真正走过的距离算转角（弧长 = 位移），绕垂直于行进方向的水平轴转。
+  // 带球时球是被直接挪到脚前的，速度是 0，所以不能只看 vel。
+  roll() {
+    const dx = this.pos.x - this._lastX;
+    const dz = this.pos.y - this._lastZ;
+    this._lastX = this.pos.x;
+    this._lastZ = this.pos.y;
+    const dist = Math.hypot(dx, dz);
+    // 大跳变（门将抱球、定位球摆位、开球重置）不是在滚，跳过
+    if (dist < 0.0008 || dist > 2) return;
+    _rollAxis.set(dz, 0, -dx).normalize();
+    this.mesh.rotateOnWorldAxis(_rollAxis, dist / this.radius);
+  }
+
+  _markRolled() {
+    this._lastX = this.pos.x;
+    this._lastZ = this.pos.y;
   }
 
   // 球穿过门线：保留一点余势撞上网兜，再被网吞住，不会再飞出场外
@@ -1281,11 +1304,12 @@ export class Ball {
     this.holder = null;
     this.vel.multiplyScalar(0.5);
     this.vy *= 0.4;
-    this.y = Math.max(this.y, 0.5);
+    this.y = Math.max(this.y, this.radius);
     // 别卡在门线上，往网窝里送一段，斜俯视下一眼就能看出球在网里
     const inside = FIELD.halfLength + 0.95;
     if (Math.abs(this.pos.y) < inside) this.pos.y = zSign * inside;
     this.mesh.position.set(this.pos.x, this.y, this.pos.y);
+    this._markRolled();
     this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
   }
 
