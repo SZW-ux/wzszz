@@ -127,6 +127,36 @@ html, body {
 
 .stamina-fill.low { background: #ff5b4d; }
 
+/* 底部中央小地图：球场俯视图，红蓝圆点 + 白球 */
+.minimap {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 5px 6px 6px;
+  background: rgba(10, 14, 8, 0.9);
+  border: 3px solid #0a0f06;
+  box-shadow: inset 0 0 0 2px #3a4630, 4px 4px 0 rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.minimap-label {
+  margin-bottom: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 3px;
+  text-align: center;
+}
+
+.minimap canvas {
+  display: block;
+  width: 252px;
+  height: 164px;
+  image-rendering: pixelated;
+}
+
 .hud-red { color: var(--red); text-shadow: 2px 2px 0 #4a0f0a; }
 .hud-blue { color: var(--blue); text-shadow: 2px 2px 0 #0a2450; }
 .score-num {
@@ -326,6 +356,8 @@ html, body {
   .panel h1 { font-size: 22px; letter-spacing: 3px; }
   .controls { grid-template-columns: 1fr; }
   .formation-grid { grid-template-columns: 1fr; }
+  .minimap { bottom: 10px; padding: 4px; }
+  .minimap canvas { width: 176px; height: 115px; }
 }
 
 /* 进球瞬间的大字 */

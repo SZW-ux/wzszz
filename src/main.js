@@ -22,6 +22,9 @@ const scoreRedEl = document.getElementById('score-red');
 const scoreBlueEl = document.getElementById('score-blue');
 const clockEl = document.getElementById('match-clock');
 const halfEl = document.getElementById('match-half');
+const minimapEl = document.getElementById('minimap');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
 
 const scene = new THREE.Scene();
 // 露天球场：晴朗天空作为背景，和 world.js 里的雾用同一个颜色
@@ -469,6 +472,7 @@ function resetMatch() {
   startScreen.classList.add('hidden');
   resultScreen.classList.add('hidden');
   hud.classList.remove('hidden');
+  if (minimapEl) minimapEl.classList.remove('hidden');
   sfx('whistle');
   // 真正的开球：双方退回本方半场、对手退出中圈，哪队开球每局随机
   const kickoffTeam = Math.random() < 0.5 ? 'red' : 'blue';
@@ -485,6 +489,122 @@ let ogPlayer = null;
 function playerLabel(player) {
   if (!player) return '防守球员';
   return `${player.team === 'red' ? '红队' : '蓝队'} ${player.index + 1} 号`;
+}
+
+// ===== 小地图：球场俯视图 + 双方球员 + 球 + 当前镜头范围 =====
+const MAP_W = 252;
+const MAP_H = 164;
+const MAP_PAD = 8;
+
+function drawMinimap() {
+  if (!minimapCtx) return;
+  const ctx = minimapCtx;
+  const innerW = MAP_W - MAP_PAD * 2;
+  const innerH = MAP_H - MAP_PAD * 2;
+  // 横向是球场长边（世界 z），纵向是宽（世界 x）；按 sideSign 翻转，和小地图里的进攻方向一致
+  const toX = (z) => MAP_W / 2 + (-sideSign * z / FIELD.halfLength) * (innerW / 2);
+  const toY = (x) => MAP_H / 2 + (sideSign * x / FIELD.halfWidth) * (innerH / 2);
+
+  ctx.clearRect(0, 0, MAP_W, MAP_H);
+  ctx.fillStyle = '#2f6b2a';
+  ctx.fillRect(MAP_PAD, MAP_PAD, innerW, innerH);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+  for (let i = 0; i < 8; i++) {
+    ctx.fillRect(MAP_PAD, MAP_PAD + (i * innerH) / 8, innerW, innerH / 16);
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(MAP_PAD, MAP_PAD, innerW, innerH);
+  ctx.clip();
+
+  // 虚线框标出当前镜头看到的区域；全场视角下框会盖住整块场地，就不画了
+  if (cameraMode === 'follow') {
+    const halfZ = (viewSize * (window.innerWidth / window.innerHeight)) / 2;
+    const halfX = viewSize / Math.sin(CAM_ELEVATION) / 2;
+    const x1 = toX(followZ - halfZ);
+    const x2 = toX(followZ + halfZ);
+    const y1 = toY(followX - halfX);
+    const y2 = toY(followX + halfX);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+    ctx.setLineDash([]);
+  }
+
+  // 场地线：边界、中线、中圈、点球点、两侧禁区与球门
+  ctx.strokeStyle = 'rgba(238, 246, 228, 0.86)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(MAP_PAD + 0.75, MAP_PAD + 0.75, innerW - 1.5, innerH - 1.5);
+  ctx.beginPath();
+  ctx.moveTo(MAP_W / 2, MAP_PAD);
+  ctx.lineTo(MAP_W / 2, MAP_H - MAP_PAD);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(MAP_W / 2, MAP_H / 2, (FIELD.centerRadius / FIELD.halfWidth) * (innerH / 2), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#eef6e4';
+  ctx.fillRect(MAP_W / 2 - 1, MAP_H / 2 - 1, 2, 2);
+
+  for (const s of [-1, 1]) {
+    const xGoal = toX(s * FIELD.halfLength);
+    const xPen = toX(s * (FIELD.halfLength - FIELD.penaltyDepth));
+    const xBox = toX(s * (FIELD.halfLength - FIELD.goalAreaDepth));
+    ctx.strokeRect(
+      Math.min(xGoal, xPen), toY(-FIELD.penaltyHalfWidth),
+      Math.abs(xPen - xGoal), toY(FIELD.penaltyHalfWidth) - toY(-FIELD.penaltyHalfWidth)
+    );
+    ctx.strokeRect(
+      Math.min(xGoal, xBox), toY(-FIELD.goalAreaHalfWidth),
+      Math.abs(xBox - xGoal), toY(FIELD.goalAreaHalfWidth) - toY(-FIELD.goalAreaHalfWidth)
+    );
+    ctx.beginPath();
+    ctx.arc(toX(s * (FIELD.halfLength - FIELD.penaltySpot)), MAP_H / 2, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    const xNet = toX(s * (FIELD.halfLength + FIELD.goalDepth));
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.fillRect(
+      Math.min(xGoal, xNet), toY(-FIELD.goalHalfWidth),
+      Math.max(2, Math.abs(xNet - xGoal)), toY(FIELD.goalHalfWidth) - toY(-FIELD.goalHalfWidth)
+    );
+    ctx.fillStyle = '#eef6e4';
+  }
+
+  // 门将画空心方块，其余球员实心圆点，你控制的球员套白圈
+  for (const player of players) {
+    const x = toX(player.pos.y);
+    const y = toY(player.pos.x);
+    const color = player.team === 'red' ? '#ef4b3f' : '#3f8cf0';
+    if (player.isGoalkeeper) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 2.5, y - 2.5, 5, 5);
+    } else {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (player === human) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  const bx = toX(ball.pos.y);
+  const by = toY(ball.pos.x);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(bx, by, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#0a0f06';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
 }
 
 // 记分牌：比分、半场标识、比赛时钟（含伤停补时）
@@ -612,6 +732,7 @@ function endMatch() {
   refreshViewTarget();
   resetCharge();
   hud.classList.add('hidden');
+  if (minimapEl) minimapEl.classList.add('hidden');
   resultScreen.classList.remove('hidden');
   if (goalTextEl) goalTextEl.classList.add('hidden');
   const red = matchState.score.red;
@@ -2089,6 +2210,7 @@ function animate() {
   }
 
   input.endFrame();
+  drawMinimap();
   renderer.render(scene, camera);
 }
 

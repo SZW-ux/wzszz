@@ -25,6 +25,11 @@
     <div class="stamina-track"><div id="stamina-fill" class="stamina-fill"></div></div>
   </div>
 
+  <div id="minimap" class="minimap hidden">
+    <div class="minimap-label">小地图</div>
+    <canvas id="minimap-canvas" width="252" height="164"></canvas>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <div id="goal-text" class="goal-text hidden">GOAL!</div>
 
@@ -79,6 +84,7 @@
         <div class="hint">AI 出脚前脚下也会亮起蓄力条，可提前判断</div>
         <div class="hint">头顶蓝色标记 = 正在要球（你按 J 也会要球）；要球时一直按着 J，球到脚下后会等松开才出脚</div>
         <div class="hint">高球下落时靠近球员可头球，门将会飞身摘球</div>
+        <div class="hint">屏幕下方小地图显示球场、双方球员和球：红点是红队、蓝点是蓝队，空心方块是门将，白圈是你控制的球员，虚线框是镜头范围</div>
       </div>
       <button id="start-button" class="pixel-button">开始比赛</button>
     </div>
