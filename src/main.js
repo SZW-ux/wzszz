@@ -3,6 +3,7 @@ import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
 import { updateAI, kickBall, resetAI, startTackle, separate, setKickListener } from './ai.js';
+import { FORMATIONS, formationById, buildFormation, randomFormationId } from './formations.js';
 import { initAudio, sfx, toggleMute } from './audio.js';
 import { updateShaderTime } from './shaders.js';
 
@@ -89,24 +90,30 @@ scene.add(fillLight);
 createWorld(scene);
 
 const players = [];
-// 4-4-2 阵型：门将 + 4 后卫 + 4 中场 + 2 前锋 = 11 人
-// 红队从 +z 向 -z 进攻，蓝队反向；home 用「本方在后、对方在前」的统一坐标，
-// 红队 z 取负=进攻方向，蓝队把整套阵型沿 z 镜像。
-const BASE_442 = [
-  [0, -22, 'DF'], [-13, -24, 'DF'], [13, -24, 'DF'], [-1, -26, 'DF'],
-  [-14, -8, 'MF'], [-5, -10, 'MF'], [5, -10, 'MF'], [14, -8, 'MF'],
-  [-7, 6, 'ST'], [7, 6, 'ST'],
-  [0, -FIELD.halfLength + 1, 'GK'],
-];
-const redFormation = BASE_442.map(([x, z, role]) => [x, z, role === 'GK', role]);
-const blueFormation = BASE_442.map(([x, z, role]) => [x, -z, role === 'GK', role]);
+let redFormationId = '442';
+let blueFormationId = '442';
 
-redFormation.forEach(([x, z, isGoalkeeper, role], index) => {
-  players.push(new Player({ team: 'red', isHuman: index === 0, index, isGoalkeeper, role, homeX: x, homeZ: z, scene }));
-});
-blueFormation.forEach(([x, z, isGoalkeeper, role], index) => {
-  players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, homeX: x, homeZ: z, scene }));
-});
+// 把阵型槽位按「先外场、后门将」的顺序排成 Player 构造参数，
+// players[0] 始终是玩家默认控制的红队外场球员。
+function squadConfigs(team, formationId) {
+  const slots = buildFormation(team, formationId);
+  const goalkeeper = slots.find((slot) => slot.role === 'GK');
+  const outfield = slots.filter((slot) => slot.role !== 'GK');
+  return [...outfield, goalkeeper].map((slot, index) => ({
+    team,
+    isHuman: team === 'red' && index === 0,
+    index,
+    isGoalkeeper: slot.role === 'GK',
+    role: slot.role,
+    homeX: slot.x,
+    homeZ: slot.z,
+    slot,
+    scene,
+  }));
+}
+
+squadConfigs('red', redFormationId).forEach((config) => players.push(new Player(config)));
+squadConfigs('blue', blueFormationId).forEach((config) => players.push(new Player(config)));
 
 // 阴影：地面接收、实体投射；透明物（球网、标记）不参与投影
 scene.traverse((obj) => {
@@ -293,10 +300,91 @@ function switchPlayer(step) {
   showToast(`切换控制：${roleNames[next.role] || next.role}`, 900);
 }
 
+// 重新给一支球队套用所选阵型。home 是世界坐标，红队 +z 本方、蓝队 -z 本方。
+function applyFormation(team, id) {
+  const slots = buildFormation(team, id);
+  const squad = players.filter((player) => player.team === team);
+  const keeperSlot = slots.find((slot) => slot.role === 'GK');
+  const outfieldSlots = slots.filter((slot) => slot.role !== 'GK');
+  const keeper = squad.find((player) => player.isGoalkeeper);
+  const outfield = squad.filter((player) => !player.isGoalkeeper);
+
+  if (keeper && keeperSlot) {
+    keeper.home.set(keeperSlot.x, keeperSlot.z);
+    keeper.role = keeperSlot.role;
+    keeper.slot = keeperSlot;
+  }
+  outfield.forEach((player, index) => {
+    const slot = outfieldSlots[index];
+    if (!slot) return;
+    player.home.set(slot.x, slot.z);
+    player.role = slot.role;
+    player.slot = slot;
+  });
+
+  if (team === 'red') redFormationId = id;
+  else blueFormationId = id;
+}
+
+// 开始 / 结算界面各有一套选择器，改任意一处都同步到另一处
+function syncFormationPickers() {
+  document.querySelectorAll('.formation-picker').forEach((picker) => {
+    const team = picker.dataset.team;
+    const value = team === 'red' ? redFormationId : blueFormationId;
+    const select = picker.querySelector('.formation-select');
+    if (select && select.value !== value) select.value = value;
+    const desc = picker.querySelector('.formation-desc');
+    if (desc) {
+      desc.textContent = value === 'random'
+        ? '每局随机选择一套阵型，对手更有变化。'
+        : formationById(value).desc;
+    }
+  });
+}
+
+function initFormationPickers() {
+  document.querySelectorAll('.formation-picker').forEach((picker) => {
+    const team = picker.dataset.team;
+    const select = picker.querySelector('.formation-select');
+    if (!select) return;
+    FORMATIONS.forEach((formation) => {
+      const option = document.createElement('option');
+      option.value = formation.id;
+      option.textContent = formation.name;
+      select.appendChild(option);
+    });
+    if (team === 'blue') {
+      const option = document.createElement('option');
+      option.value = 'random';
+      option.textContent = '随机阵型';
+      select.appendChild(option);
+    }
+    select.value = team === 'red' ? redFormationId : blueFormationId;
+    select.addEventListener('change', () => {
+      if (team === 'red') redFormationId = select.value;
+      else blueFormationId = select.value;
+      syncFormationPickers();
+    });
+  });
+  syncFormationPickers();
+}
+
+// 每局开局前读取当前选择；蓝队选「随机」时在这里定下具体阵型
+function readFormationSelections() {
+  const redSelect = document.querySelector('.formation-picker[data-team="red"] .formation-select');
+  const blueSelect = document.querySelector('.formation-picker[data-team="blue"] .formation-select');
+  if (redSelect && formationById(redSelect.value).id === redSelect.value) redFormationId = redSelect.value;
+  if (blueSelect) {
+    blueFormationId = blueSelect.value === 'random' ? randomFormationId() : blueSelect.value;
+  }
+  syncFormationPickers();
+}
+
 function resetMatch() {
-  const teamSize = redFormation.length;
-  redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
-  blueFormation.forEach(([x, z], index) => players[teamSize + index].setPosition(x, z));
+  readFormationSelections();
+  applyFormation('red', redFormationId);
+  applyFormation('blue', blueFormationId);
+  for (const player of players) player.setPosition(player.home.x, player.home.y);
   ball.holder = null;
   ball.reset();
   resetAI();
@@ -1149,11 +1237,17 @@ function restartAim(type, team, x, z) {
   return new THREE.Vector2(dx, dz).normalize();
 }
 
-// 开球站位：开球者站在球后，其余人全部回到本方半场，并退出中圈
+// 开球站位：开球者站在球后，其余人按所选阵型回到基准位，并退出中圈
 function setupKickoff(team) {
   const ownSign = team === 'red' ? 1 : -1;
   const squad = players.filter((player) => player.team === team && !player.isGoalkeeper);
-  squad.sort((a, b) => (b.role === 'ST' ? 1 : 0) - (a.role === 'ST' ? 1 : 0));
+  // 中锋优先开球；同位置里选最靠中间的，避免开球者站在边路
+  squad.sort((a, b) => {
+    const aForward = a.role === 'ST' ? 1 : 0;
+    const bForward = b.role === 'ST' ? 1 : 0;
+    if (aForward !== bForward) return bForward - aForward;
+    return Math.abs(a.home.x) - Math.abs(b.home.x);
+  });
   const taker = squad[0];
   const circle = FIELD.centerRadius + 0.7;
 
@@ -1165,19 +1259,17 @@ function setupKickoff(team) {
       player.aim.set(0, -ownSign);
       continue;
     }
-    const half = player.team === 'red' ? 1 : -1;
-    // 站在对方半场的（比如开局就压上的前锋）先退回本方半场
-    let z = player.pos.y;
-    if (z * half < 0) z = -z;
-    if (Math.abs(z) < 2.2) z = half * 2.2;
-    let x = player.pos.x;
+    // 阵型 home 已经是本方半场的世界坐标，开球时直接归位
+    let x = player.home.x;
+    let z = player.home.y;
+    // 靠近中圈的前锋要退到圈外，不能贴着开球点站
     if (Math.hypot(x, z) < circle) {
       const side = x === 0 ? (player.index % 2 === 0 ? -1 : 1) : Math.sign(x);
       x = side * Math.sqrt(Math.max(1, circle * circle - z * z));
     }
     player.setPosition(x, z);
     // 全部面向对方球门，开球瞬间不会有人背对球场
-    player.facing.set(0, -half);
+    player.facing.set(0, -ownSign);
     player.yaw = Math.atan2(-player.facing.x, -player.facing.y);
   }
   return taker;
@@ -1225,10 +1317,10 @@ function beginRestart(type, team, x, z) {
     if (team === 'red' && taker) {
       setControlled(taker, aim);
       restartState = { type, team, taker, timer: 0, wait: 0, playerTake: true };
-      showToast('红队开球 · 长按 J / K 开出，方向键调方向', 3200);
+      showToast(`红队开球 · 对手 ${formationById(blueFormationId).short} · 长按 J / K 开出`, 3200);
     } else {
       restartState = { type, team, taker, timer: 1.2, wait: 0, playerTake: false };
-      showToast('蓝队开球', 1400);
+      showToast(`蓝队开球 · ${formationById(blueFormationId).short}`, 1400);
     }
     return;
   }
@@ -1707,6 +1799,7 @@ window.addEventListener('resize', () => {
   resizeRenderer();
 });
 
+initFormationPickers();
 animate();
 
 

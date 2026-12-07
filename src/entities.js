@@ -195,13 +195,16 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0], number = 1, isCapt
 }
 
 export class Player {
-  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, role = 'MF', homeX = 0, homeZ = 0, scene }) {
+  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, role = 'MF', homeX = 0, homeZ = 0, slot = null, scene }) {
     this.team = team;
     this.isHuman = isHuman;
     this.index = index;
     this.isGoalkeeper = isGoalkeeper;
     this.role = role;
-    // 阵型基准位：AI 无球时回到这里，11 人制靠它拉开 4-4-2 站位
+    // 阵型槽位：记录这名球员在所选阵型里的职责与前压幅度
+    this.slot = slot;
+    // 阵型基准位是世界坐标：红队本方球门在 +z，蓝队在 -z。
+    // AI 无球时回到这里，开球也会按这里重新站位。
     this.home = new THREE.Vector2(homeX, homeZ);
     this.pos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();

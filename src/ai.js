@@ -116,20 +116,17 @@ export function startTackle(player, targetX, targetZ) {
   return true;
 }
 
-// 按 4-4-2 阵型基准位和球的位置计算落位：progress = +1 全线压上，-1 全线回收。
-// 每个球员有自己的 home 槽位，横向保持分工、纵向随球整体移动，不会 11 人挤成一团。
+// 按当前所选阵型的基准位和球的位置计算落位：progress = +1 全线压上，-1 全线回收。
+// home 已经是该球员的世界坐标，红队本方球门在 +z、蓝队在 -z，不需要再镜像。
+// 每个槽位有自己的前压幅度：中卫少动、翼卫和中场多跑，前锋保持纵深，不会 11 人挤成一团。
 function formationTarget(team, player, ball) {
   const dir = dirOf(team);
   const progress = clamp((ball.pos.y * dir) / FIELD.halfLength, -1, 1);
   const defend = clamp(-progress, 0, 1);
 
-  // home 是以 red 视角存的（负 z = 进攻方向）。蓝队沿 z 镜像。
-  const sign = team === 'red' ? 1 : -1;
   const homeX = player.home ? player.home.x : 0;
-  const homeZ = player.home ? player.home.y * sign : 0;
-
-  // 前压/回收的幅度按角色区分：后卫少动，中场居中，前锋跟着压上
-  const push = player.role === 'DF' ? 9 : player.role === 'MF' ? 15 : 13;
+  const homeZ = player.home ? player.home.y : 0;
+  const push = player.slot ? player.slot.push : player.role === 'DF' ? 9 : player.role === 'MF' ? 13 : 10;
   const shift = progress * push;
   // 防守时横向收紧到中路，进攻时回到各自边路
   const spread = 1 - defend * 0.22;
@@ -559,7 +556,8 @@ function planSupport(player, team, allPlayers, carrier, dir) {
   // 先站住自己的阵型位置，再在不脱离位置太多的前提下找接应点
   const shape = formationTarget(team, player, carrier);
   const sideSign = player.index % 2 === 0 ? -1 : 1;
-  const depth = player.role === 'ST' ? 6 : player.role === 'MF' ? 4 : 2;
+  // 接应深度跟着阵型槽位走：后腰少插上，前腰/边锋可以顶到更深的位置
+  const depth = player.slot ? player.slot.support : player.role === 'ST' ? 6 : player.role === 'MF' ? 4 : 2;
   const candidates = [
     [shape.x, shape.z],
     [shape.x + sideSign * 5, shape.z + dir * depth],
