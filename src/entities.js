@@ -79,7 +79,8 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
   const thighH = 0.42;
   const shinH = legH - thighH;
 
-  // 腿：髋关节 → 大腿 → 膝关节 → 小腿 + 球鞋，跑动时可以屈膝
+  // 腿：髋关节 → 大腿 → 膝关节 → 小腿 → 踝关节 → 球鞋
+  // 鞋单独挂一个关节，跑动时脚尖能勾起/蹬地，不再跟小腿刚性焊死
   const buildLeg = (x) => {
     const hip = new THREE.Group();
     hip.position.set(x, legH, 0);
@@ -90,8 +91,11 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
     hip.add(knee);
     addBox(knee, 0.32, shinH, 0.32, material(sockColor), 0, -shinH / 2, 0);
     addBox(knee, 0.34, 0.14, 0.34, material(socks), 0, -0.08, 0);
-    addBox(knee, 0.38, 0.18, 0.54, material(SHOE), 0, -shinH + 0.09, -0.08);
-    return { hip, knee };
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -shinH + 0.09, 0);
+    knee.add(ankle);
+    addBox(ankle, 0.38, 0.18, 0.54, material(SHOE), 0, 0, -0.08);
+    return { hip, knee, ankle };
   };
   const leftLeg = buildLeg(-0.23);
   const rightLeg = buildLeg(0.23);
@@ -141,6 +145,8 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
     rightLeg: rightLeg.hip,
     leftKnee: leftLeg.knee,
     rightKnee: rightLeg.knee,
+    leftFoot: leftLeg.ankle,
+    rightFoot: rightLeg.ankle,
     leftArm: leftArm.shoulder,
     rightArm: rightArm.shoulder,
     leftElbow: leftArm.elbow,
@@ -203,6 +209,8 @@ export class Player {
     this.rightLeg = parts.rightLeg;
     this.leftKnee = parts.leftKnee;
     this.rightKnee = parts.rightKnee;
+    this.leftFoot = parts.leftFoot;
+    this.rightFoot = parts.rightFoot;
     this.leftArm = parts.leftArm;
     this.rightArm = parts.rightArm;
     this.leftElbow = parts.leftElbow;
@@ -226,6 +234,8 @@ export class Player {
       rightArmRoll: 0,
       leftElbow: 0,
       rightElbow: 0,
+      leftFoot: 0,
+      rightFoot: 0,
       // 头与肩的独立通道：带球时低头找球、争顶时抬头、摆臂时肩部跟着转
       headPitch: 0,
       headYaw: 0,
@@ -238,6 +248,12 @@ export class Player {
     this.lastSpeed = 0;
     this.gaitLean = 0;
     this.turnLean = 0;
+    // 每个人的步态相位/呼吸节奏都错开：十个球员不会齐步走、同时呼吸
+    this.gaitPhase = Math.random() * Math.PI * 2;
+    this.breathPhase = Math.random() * Math.PI * 2;
+    // 转身时的交叉步强度：转身越急，脚下越要倒脚，不会整个人平移着转
+    this.turnStep = 0;
+    this.turnSide = 0;
     // 起跳：真实的滞空时间，落地还有一小段屈膝缓冲
     this.jumpTimer = 0;
     this.jumpDuration = 0;
@@ -453,6 +469,24 @@ export class Player {
     const turnTarget = THREE.MathUtils.clamp((-yawStep / Math.max(dt, 1e-4)) * 0.008, -0.2, 0.2);
     this.turnLean += (turnTarget - this.turnLean) * (1 - Math.exp(-dt * 8));
 
+    // 步态相位自己一帧帧累积，而不是用全局时间乘步频。
+    // 原来 stride = time * (7.4 + move*6.2)，一加速步频就变，相位会瞬间跳到别处——
+    // 腿看起来"闪一下"接不上。累积相位则永远连续，快慢只影响前进速度。
+    const moveNow = Math.min(speedNow / this.speed, 1.25);
+    const cadence = this.dribbling
+      ? 8.5 + Math.min(speedNow / (this.speed * 0.8), 1.15) * 6.5
+      : 7.4 + moveNow * 6.2;
+    if (speedNow > 0.4) this.gaitPhase = (this.gaitPhase + cadence * dt) % (Math.PI * 2);
+
+    // 急转身时倒一步：转身方向和幅度记下来，跑步姿态里据此让两腿交叉一步
+    const turnRate = yawStep / Math.max(dt, 1e-4);
+    const turnWant = Math.abs(turnRate) > 1.1 && speedNow > 1.5 ? Math.sign(turnRate) : 0;
+    if (turnWant !== this.turnSide) {
+      this.turnSide = turnWant;
+      if (turnWant !== 0) this.turnStep = 1;
+    }
+    this.turnStep = Math.max(0, this.turnStep - dt * 2.6);
+
     if (this.anim.timer > 0) this.anim.timer -= dt;
     let active = this.anim.timer > 0 ? this.anim.type : 'idle';
     // 抱球时持续保持抱球姿态；门将无其他动作时进入守门准备姿态
@@ -502,6 +536,9 @@ export class Player {
     this.rightLeg.rotation.x = -pose.rightLeg;
     this.leftKnee.rotation.x = -pose.leftKnee;
     this.rightKnee.rotation.x = -pose.rightKnee;
+    // 踝关节：正值勾脚尖、负值蹬地绷脚，跑起来鞋底会跟着步态翻
+    this.leftFoot.rotation.x = pose.leftFoot;
+    this.rightFoot.rotation.x = pose.rightFoot;
     this.leftArm.rotation.x = -pose.leftArm;
     this.rightArm.rotation.x = -pose.rightArm;
     this.leftArm.rotation.z = -pose.leftArmRoll;
@@ -630,6 +667,8 @@ export class Player {
     p.rightArmRoll = 0;
     p.leftElbow = 0.32;
     p.rightElbow = 0.32;
+    p.leftFoot = 0;
+    p.rightFoot = 0;
     p.headPitch = 0;
     p.headYaw = 0;
     p.leftShoulderYaw = 0;
@@ -686,7 +725,7 @@ export class Player {
       if (this.dribbling) {
         // 带球：球黏在脚前，两只脚交替向前点球；速度越快触球越急、步子越大
         const pace = Math.min(this.vel.length() / (this.speed * 0.8), 1.15);
-        const stride = time * (8.5 + pace * 6.5);
+        const stride = this.gaitPhase;
         const swing = Math.sin(stride);
         const touchR = Math.max(0, swing);
         const touchL = Math.max(0, -swing);
@@ -707,27 +746,49 @@ export class Player {
         p.bodyY = -0.07 + Math.abs(swing) * 0.05;
         p.bodyRoll = swing * 0.06 + this.turnLean * 0.8;
         p.pitch = -(0.16 + 0.1 * pace) - this.gaitLean;
+        // 点球那只脚勾起脚尖迎球，支撑脚脚跟微微抬起
+        p.rightFoot = 0.18 * touchR;
+        p.leftFoot = -0.12 * touchL;
         // 略微低头看球，不要弯成鞠躬
         p.headPitch = 0.14 + 0.06 * pace;
         p.headYaw = swing * 0.04;
       } else if (move > 0.04) {
         // 跑动：慢跑和冲刺是两种步态，步频、摆幅、前倾、摆臂都随速度变化
         const sprint = THREE.MathUtils.clamp((move - 0.5) / 0.7, 0, 1);
-        const stride = time * (7.4 + move * 6.2);
+        const stride = this.gaitPhase;
         const swing = Math.sin(stride);
+        const cos = Math.cos(stride);
         const amp = 0.7 + 0.58 * sprint;
 
-        // 大腿：正弦摆动。落地那一侧腿伸出去够地，后摆那一侧甩到身后
-        p.leftLeg = swing * amp;
-        p.rightLeg = -swing * amp;
+        // 大腿：主摆仍用正弦，但叠一点二次谐波，让前摆比后摆更"甩"一点，
+        // 步长不再完全对称——对称正弦是"钟摆"，稍微不对称才像人在跑
+        const thighL = swing + 0.12 * Math.sin(stride * 2) * sprint;
+        const thighR = -swing + 0.12 * Math.sin(stride * 2 + Math.PI) * sprint;
+        p.leftLeg = thighL * amp;
+        p.rightLeg = thighR * amp;
 
         // 膝盖：屈膝高峰不在「腿最靠后」的瞬间，而是在收腿往前甩的路上（脚后跟踢向屁股），
-        // 落地前把小腿伸直。用带相位偏移的正弦算，才有蹬地—折叠—前伸的节奏，
-        // 否则两条腿像直棍一样来回摆，就是"僵尸跑"。
+        // 落地前把小腿伸直。用带相位偏移的正弦算，才有蹬地—折叠—前伸的节奏
         const foldL = Math.max(0, Math.sin(stride - 0.55 * Math.PI));
         const foldR = Math.max(0, Math.sin(stride + 0.45 * Math.PI));
         p.leftKnee = 0.1 + foldL * (1.0 + 0.55 * sprint) + Math.max(0, swing) * 0.22;
         p.rightKnee = 0.1 + foldR * (1.0 + 0.55 * sprint) + Math.max(0, -swing) * 0.22;
+
+        // 踝关节：摆起来的腿勾脚尖（避免脚尖拖地），蹬地的腿绷脚往下踩，
+        // 折叠阶段再把脚跟往臀部收。这一段是"鞋底翻动"最直观的来源
+        p.leftFoot = 0.5 * Math.max(0, foldL - 0.35) - 0.34 * Math.max(0, -swing);
+        p.rightFoot = 0.5 * Math.max(0, foldR - 0.35) - 0.34 * Math.max(0, swing);
+
+        // 急转身：两腿交叉倒一步，身体往转向侧压，不再整个人平移着掉头
+        if (this.turnStep > 0.01) {
+          const cross = this.turnStep * this.turnSide;
+          p.leftLeg += cross * 0.42;
+          p.rightLeg -= cross * 0.42;
+          p.leftKnee += this.turnStep * 0.34;
+          p.rightKnee += this.turnStep * 0.34;
+          p.bodyRoll += -cross * 0.13;
+          p.bodyYaw += cross * 0.16;
+        }
 
         // 摆臂：与腿反相，前摆收紧肘、后摆甩开，幅度比原来大一半
         const armAmp = 0.8 + 0.46 * sprint;
@@ -754,19 +815,26 @@ export class Player {
         p.pitch = -(0.1 + 0.24 * sprint) - this.gaitLean;
         // 身体前倾、上下颠的时候头要稳住，视线才不会跟着乱点
         p.headPitch = -(0.08 + 0.15 * sprint) + bounce * 0.05;
-        p.headYaw = -p.bodyYaw * 0.8 + Math.sin(stride * 0.5) * 0.04;
+        p.headYaw = -p.bodyYaw * 0.8 + cos * 0.04;
       } else {
-        // 站立：呼吸起伏 + 轻微晃身
-        const breathe = Math.sin(time * 2.1);
-        p.bodyY = breathe * 0.025;
-        p.leftArm = breathe * 0.07;
-        p.rightArm = -breathe * 0.07;
+        // 站立：呼吸起伏 + 重心在两脚间缓缓倒换 + 轻微晃身
+        const breathe = Math.sin(time * 2.1 + this.breathPhase);
+        const sway = Math.sin(time * 0.9 + this.breathPhase * 1.7);
+        p.bodyY = breathe * 0.03;
+        p.bodyX = sway * 0.035;
+        p.bodyRoll = sway * 0.025 + this.turnLean * 0.4;
+        p.leftArm = breathe * 0.07 + sway * 0.05;
+        p.rightArm = -breathe * 0.07 - sway * 0.05;
         p.leftElbow = 0.3 + breathe * 0.03;
         p.rightElbow = 0.3 - breathe * 0.03;
-        p.leftKnee = 0.08;
-        p.rightKnee = 0.08;
+        // 重心倒向哪侧，哪条腿略松、另一条略撑，站姿不会像立正
+        p.leftKnee = 0.08 + Math.max(0, -sway) * 0.09;
+        p.rightKnee = 0.08 + Math.max(0, sway) * 0.09;
+        p.leftFoot = sway * 0.06;
+        p.rightFoot = -sway * 0.06;
         p.pitch = -0.03;
-        p.headYaw = Math.sin(time * 0.7) * 0.12;
+        p.headYaw = Math.sin(time * 0.7 + this.breathPhase) * 0.14;
+        p.headPitch = breathe * 0.02;
       }
     }
 
@@ -1153,19 +1221,25 @@ export class Player {
       p.leftKnee = 0.9 * t;
       p.rightKnee = 0.9 * t;
     } else if (active === 'ready') {
-      // 门将准备姿态：屈膝、张臂、脚下来回小幅调整
-      p.bodyY = -0.16 + Math.sin(time * 2.4) * 0.03;
-      p.bodyRoll = Math.sin(time * 1.7) * 0.06;
-      p.leftArm = 0.38;
-      p.rightArm = 0.38;
-      p.leftArmRoll = 0.58 + Math.sin(time * 2.2) * 0.07;
-      p.rightArmRoll = -0.58 - Math.sin(time * 2.2) * 0.07;
-      p.leftElbow = 0.5 + Math.sin(time * 2.2) * 0.06;
-      p.rightElbow = 0.5 - Math.sin(time * 2.2) * 0.06;
-      p.leftLeg = 0.24 + Math.sin(time * 2.4) * 0.05;
-      p.rightLeg = -0.24 + Math.sin(time * 2.4) * 0.05;
-      p.leftKnee = 0.34;
-      p.rightKnee = 0.34;
+      // 门将准备姿态：屈膝、张臂、脚下来回小幅调整，节奏同样错开
+      const t = time + this.breathPhase;
+      p.bodyY = -0.16 + Math.sin(t * 2.4) * 0.03;
+      p.bodyRoll = Math.sin(t * 1.7) * 0.06;
+      p.leftArm = 0.38 + Math.sin(t * 1.3) * 0.05;
+      p.rightArm = 0.38 - Math.sin(t * 1.3) * 0.05;
+      p.leftArmRoll = 0.58 + Math.sin(t * 2.2) * 0.07;
+      p.rightArmRoll = -0.58 - Math.sin(t * 2.2) * 0.07;
+      p.leftElbow = 0.5 + Math.sin(t * 2.2) * 0.06;
+      p.rightElbow = 0.5 - Math.sin(t * 2.2) * 0.06;
+      // 两脚交替小碎步调整重心，脚尖跟着微微翘落
+      const shuffle = Math.sin(t * 2.4);
+      p.leftLeg = 0.24 + shuffle * 0.07;
+      p.rightLeg = -0.24 - shuffle * 0.07;
+      p.leftKnee = 0.34 + Math.max(0, shuffle) * 0.06;
+      p.rightKnee = 0.34 + Math.max(0, -shuffle) * 0.06;
+      p.leftFoot = shuffle * 0.12;
+      p.rightFoot = -shuffle * 0.12;
+      p.headYaw = Math.sin(t * 1.1) * 0.16;
       p.pitch = -0.1;
     }
 
