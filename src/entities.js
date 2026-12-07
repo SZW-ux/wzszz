@@ -138,12 +138,29 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
   head.position.set(0, 2.3, 0);
   group.add(head);
 
+  // 肩部发光带：队伍色的细环，随速度和持球状态呼吸
+  const bandColor = isRed ? 0xff5544 : 0x4da8ff;
+  const shoulderBand = new THREE.Mesh(
+    new THREE.TorusGeometry(0.6, 0.045, 6, 28),
+    new THREE.MeshBasicMaterial({
+      color: bandColor,
+      transparent: true,
+      opacity: 0.8,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  shoulderBand.rotation.x = Math.PI / 2;
+  shoulderBand.position.set(0, 1.7, 0);
+  group.add(shoulderBand);
+
   // 整体放大一点，让像素小人在场上更醒目
   group.scale.setScalar(1.1);
 
   return {
     group,
     head,
+    shoulderBand,
     leftLeg: leftLeg.hip,
     rightLeg: rightLeg.hip,
     leftKnee: leftLeg.knee,
@@ -219,6 +236,7 @@ export class Player {
     this.leftElbow = parts.leftElbow;
     this.rightElbow = parts.rightElbow;
     this.head = parts.head;
+    this.shoulderBand = parts.shoulderBand;
 
     // 姿态混合：每帧算出目标姿态再插值过去，动作切换不再硬切
     this.pose = {
@@ -465,6 +483,14 @@ export class Player {
 
     // 惯性：加减速让身体前压/后仰，急转弯往外侧甩，动作不再像木头人
     const speedNow = this.vel.length();
+    // 肩带：跑得越快、越接近球，脉冲越亮；带球时再叠一层呼吸
+    if (this.shoulderBand) {
+      const rush = Math.min(speedNow / this.speed, 1);
+      const beat = Math.sin(time * (3.4 + rush * 5.4) + this.index * 1.7);
+      const held = this.holdingBall || this.hasBall ? 0.16 : 0;
+      this.shoulderBand.material.opacity = THREE.MathUtils.clamp(0.5 + beat * 0.16 + rush * 0.24 + held, 0.18, 1);
+      this.shoulderBand.scale.setScalar(1 + 0.035 * Math.sin(time * 4.2 + this.index));
+    }
     const accel = (speedNow - this.lastSpeed) / Math.max(dt, 1e-4);
     this.lastSpeed = speedNow;
     const leanTarget = THREE.MathUtils.clamp(accel * 0.016, -0.2, 0.2);
@@ -1304,6 +1330,20 @@ export class Ball {
       applyToonShader(new THREE.MeshLambertMaterial({ map: ballTexture }), 0xffffff, 0.42)
     );
     addOutline(this.mesh, 1.07);
+    // 球的动态赤道光带：跟着球一起滚，颜色跟随最后触球方
+    this.band = new THREE.Mesh(
+      new THREE.TorusGeometry(this.radius * 2 + 0.03, 0.035, 6, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0xff5544,
+        transparent: true,
+        opacity: 0.8,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.band.rotation.x = Math.PI / 2;
+    this.mesh.add(this.band);
+    this.bandTime = 0;
     this.mesh.position.set(0, this.y, 0);
     scene.add(this.mesh);
 
@@ -1357,6 +1397,16 @@ export class Ball {
 
   update(dt) {
     this.bounceEvent = 0;
+    // 赤道光带：速度越快越亮，颜色跟随最后触球方
+    if (this.band) {
+      this.bandTime += dt;
+      const speed = this.vel.length();
+      const rush = Math.min(speed / 38, 1);
+      const beat = Math.sin(this.bandTime * (4 + rush * 6));
+      this.band.material.opacity = THREE.MathUtils.clamp(0.5 + beat * 0.18 + rush * 0.3, 0.2, 1);
+      this.band.material.color.set(this.lastTouchTeam === 'blue' ? 0x4da8ff : 0xff5544);
+      this.band.scale.setScalar(1 + 0.03 * beat);
+    }
     if (this.protectTimer > 0) {
       this.protectTimer -= dt;
       if (this.protectTimer <= 0) this.clearShield();
