@@ -2,12 +2,21 @@ import * as THREE from 'three';
 import { applyGrassShader } from './shaders.js';
 import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
+// 11 人制场地：按标准 105×68 的比例缩放，保留街机可玩性
 export const FIELD = {
-  halfWidth: 20,
-  halfLength: 26,
-  goalHalfWidth: 6,
-  goalDepth: 2.8,
-  goalHeight: 3.1,
+  halfWidth: 27,        // 宽 54
+  halfLength: 42,       // 长 84（长宽比约 1.55，接近标准 105/68）
+  goalHalfWidth: 3.6,   // 球门宽 7.2
+  goalDepth: 2.4,
+  goalHeight: 2.6,
+  penaltyDepth: 13,     // 罚球区深
+  penaltyHalfWidth: 16, // 罚球区半宽
+  goalAreaDepth: 4.5,   // 球门区深
+  goalAreaHalfWidth: 8, // 球门区半宽
+  penaltySpot: 8.5,     // 点球点距球门线
+  centerRadius: 7,      // 中圈半径
+  cornerRadius: 0.85,   // 角球弧半径
+  arcRadius: 7,         // 罚球弧半径
 };
 
 function box(width, height, depth, color, x, y, z, materialOptions = {}) {
@@ -160,7 +169,7 @@ export function createWorld(scene) {
   scene.add(ground);
 
   // 割草条纹：半透明暗色长条叠加，比用贴图重复更干净
-  const stripeCount = 9;
+  const stripeCount = 13;
   const stripeDepth = (hl * 2) / stripeCount;
   for (let i = 0; i < stripeCount; i += 2) {
     const stripe = new THREE.Mesh(
@@ -182,36 +191,79 @@ export function createWorld(scene) {
   scene.add(line(hw * 2, 0.2, 0, 0));
 
   const centerCircle = new THREE.Mesh(
-    new THREE.RingGeometry(4.1, 4.35, 96),
+    new THREE.RingGeometry(FIELD.centerRadius - 0.25, FIELD.centerRadius, 96),
     new THREE.MeshBasicMaterial({ color: 0xf4f8ef, side: THREE.DoubleSide })
   );
   centerCircle.rotation.x = -Math.PI / 2;
   centerCircle.position.y = 0.04;
   scene.add(centerCircle);
 
-  const spot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.3, 20),
-    new THREE.MeshBasicMaterial({ color: 0xf4f8ef })
-  );
-  spot.rotation.x = -Math.PI / 2;
-  spot.position.set(0, 0.045, 0);
-  scene.add(spot);
+  const dot = (x, z, r = 0.3) => {
+    const spot = new THREE.Mesh(
+      new THREE.CircleGeometry(r, 20),
+      new THREE.MeshBasicMaterial({ color: 0xf4f8ef })
+    );
+    spot.rotation.x = -Math.PI / 2;
+    spot.position.set(x, 0.045, z);
+    scene.add(spot);
+  };
+  dot(0, 0);
 
-  // 禁区 / 小禁区
+  // 地面圆弧：逐点连成线，用来画罚球弧和角球弧
+  const arc = (cx, cz, r, a0, a1) => {
+    const pts = [];
+    const steps = 22;
+    for (let i = 0; i <= steps; i++) {
+      const a = a0 + ((a1 - a0) * i) / steps;
+      pts.push(new THREE.Vector3(cx + Math.cos(a) * r, 0.04, cz + Math.sin(a) * r));
+    }
+    scene.add(
+      new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts),
+        new THREE.LineBasicMaterial({ color: 0xf4f8ef })
+      )
+    );
+  };
+
+  // 罚球区 / 球门区 / 点球点 / 罚球弧（11 人制）
   for (const sign of [-1, 1]) {
-    const boxDepth = 8;
-    const boxZ = sign * (hl - boxDepth / 2);
-    scene.add(line(0.18, boxDepth, -11, boxZ));
-    scene.add(line(0.18, boxDepth, 11, boxZ));
-    scene.add(line(22, 0.18, 0, sign * (hl - boxDepth)));
+    const pd = FIELD.penaltyDepth;
+    const pw = FIELD.penaltyHalfWidth;
+    const boxZ = sign * (hl - pd / 2);
+    scene.add(line(0.18, pd, -pw, boxZ));
+    scene.add(line(0.18, pd, pw, boxZ));
+    scene.add(line(pw * 2, 0.18, 0, sign * (hl - pd)));
 
-    const areaDepth = 3.2;
-    const areaZ = sign * (hl - areaDepth / 2);
-    scene.add(line(0.16, areaDepth, -gw, areaZ));
-    scene.add(line(0.16, areaDepth, gw, areaZ));
-    scene.add(line(gw * 2, 0.16, 0, sign * (hl - areaDepth)));
+    const ad = FIELD.goalAreaDepth;
+    const aw = FIELD.goalAreaHalfWidth;
+    const areaZ = sign * (hl - ad / 2);
+    scene.add(line(0.16, ad, -aw, areaZ));
+    scene.add(line(0.16, ad, aw, areaZ));
+    scene.add(line(aw * 2, 0.16, 0, sign * (hl - ad)));
+
+    // 点球点
+    const spotZ = sign * (hl - FIELD.penaltySpot);
+    dot(0, spotZ, 0.28);
+
+    // 罚球弧：以点球点为圆心，只画罚球区外的一段
+    const r = FIELD.arcRadius;
+    const off = pd - FIELD.penaltySpot;
+    const amax = Math.acos(THREE.MathUtils.clamp(off / r, -1, 1));
+    if (sign > 0) arc(0, spotZ, r, Math.PI - amax, Math.PI + amax);
+    else arc(0, spotZ, r, -amax, amax);
 
     buildGoal(scene, sign * hl, sign);
+  }
+
+  // 角球弧
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = sx * hw;
+      const cz = sz * hl;
+      const r = FIELD.cornerRadius;
+      const base = sx > 0 ? (sz > 0 ? Math.PI : Math.PI / 2) : sz > 0 ? (3 * Math.PI) / 2 : 0;
+      arc(cx, cz, r, base, base + Math.PI / 2);
+    }
   }
 
   buildStands(scene, hw, hl);

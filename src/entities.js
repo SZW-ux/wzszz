@@ -175,12 +175,14 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
 }
 
 export class Player {
-  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, role = 'MF', scene }) {
+  constructor({ team, isHuman = false, index = 0, isGoalkeeper = false, role = 'MF', homeX = 0, homeZ = 0, scene }) {
     this.team = team;
     this.isHuman = isHuman;
     this.index = index;
     this.isGoalkeeper = isGoalkeeper;
     this.role = role;
+    // 阵型基准位：AI 无球时回到这里，11 人制靠它拉开 4-4-2 站位
+    this.home = new THREE.Vector2(homeX, homeZ);
     this.pos = new THREE.Vector2(0, 0);
     this.vel = new THREE.Vector2();
     this.facing = new THREE.Vector2(0, team === 'red' ? -1 : 1);

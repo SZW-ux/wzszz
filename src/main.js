@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
-import { updateAI, kickBall, resetAI, startTackle, separate } from './ai.js';
+import { updateAI, kickBall, resetAI, startTackle, separate, setKickListener } from './ai.js';
 import { initAudio, sfx, toggleMute } from './audio.js';
 import { updateShaderTime } from './shaders.js';
 
@@ -22,7 +22,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x102008);
 
 // FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧
-const VIEW_SIZE = 33;
+const VIEW_SIZE = 56;
 const CAM_ELEVATION = THREE.MathUtils.degToRad(36);
 const CAM_DISTANCE = 140;
 
@@ -66,15 +66,15 @@ app.appendChild(renderer.domElement);
 
 scene.add(new THREE.AmbientLight(0xffffff, 0.62));
 const sun = new THREE.DirectionalLight(0xfff4dc, 0.95);
-sun.position.set(26, 46, -18);
+sun.position.set(38, 62, -26);
 sun.castShadow = true;
-sun.shadow.mapSize.set(1536, 1536);
-sun.shadow.camera.left = -34;
-sun.shadow.camera.right = 34;
-sun.shadow.camera.top = 46;
-sun.shadow.camera.bottom = -46;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -48;
+sun.shadow.camera.right = 48;
+sun.shadow.camera.top = 62;
+sun.shadow.camera.bottom = -62;
 sun.shadow.camera.near = 1;
-sun.shadow.camera.far = 160;
+sun.shadow.camera.far = 220;
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.03;
 scene.add(sun);
@@ -85,26 +85,23 @@ scene.add(fillLight);
 createWorld(scene);
 
 const players = [];
-const redFormation = [
-  [0, -9, false, 'ST'],
-  [-7, 10, false, 'DF'],
-  [7, 10, false, 'DF'],
-  [0, 0, false, 'MF'],
-  [0, FIELD.halfLength - 1, true, 'GK'],
+// 4-4-2 阵型：门将 + 4 后卫 + 4 中场 + 2 前锋 = 11 人
+// 红队从 +z 向 -z 进攻，蓝队反向；home 用「本方在后、对方在前」的统一坐标，
+// 红队 z 取负=进攻方向，蓝队把整套阵型沿 z 镜像。
+const BASE_442 = [
+  [0, -22, 'DF'], [-13, -24, 'DF'], [13, -24, 'DF'], [-1, -26, 'DF'],
+  [-14, -8, 'MF'], [-5, -10, 'MF'], [5, -10, 'MF'], [14, -8, 'MF'],
+  [-7, 6, 'ST'], [7, 6, 'ST'],
+  [0, -FIELD.halfLength + 1, 'GK'],
 ];
-const blueFormation = [
-  [0, 9, false, 'ST'],
-  [-7, -10, false, 'DF'],
-  [7, -10, false, 'DF'],
-  [0, 0, false, 'MF'],
-  [0, -(FIELD.halfLength - 1), true, 'GK'],
-];
+const redFormation = BASE_442.map(([x, z, role]) => [x, z, role === 'GK', role]);
+const blueFormation = BASE_442.map(([x, z, role]) => [x, -z, role === 'GK', role]);
 
 redFormation.forEach(([x, z, isGoalkeeper, role], index) => {
-  players.push(new Player({ team: 'red', isHuman: index === 0, index, isGoalkeeper, role, scene }));
+  players.push(new Player({ team: 'red', isHuman: index === 0, index, isGoalkeeper, role, homeX: x, homeZ: z, scene }));
 });
 blueFormation.forEach(([x, z, isGoalkeeper, role], index) => {
-  players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, scene }));
+  players.push(new Player({ team: 'blue', isHuman: false, index, isGoalkeeper, role, homeX: x, homeZ: z, scene }));
 });
 
 // 阴影：地面接收、实体投射；透明物（球网、标记）不参与投影
@@ -120,13 +117,72 @@ let human = players[0];
 const ball = new Ball(scene);
 const input = createInput();
 
+// 越位出球钩子：every kick 都经过这里。射门、界外球、定位球、门将大脚都不判越位；
+// 普通传球则记录出球方与出球点，接球时据此判定接球人是否处在越位位置。
+setKickListener((kickedBall, team, player, type, fromX, fromZ) => {
+  offsideWatch = null;
+  if (!team || !player || player.isGoalkeeper) return;
+  if (type === 'shoot' || type === 'throw') return;
+  // 定位球开出（开球/角球/任意球/球门球）的那一帧不判越位
+  if (elapsed - restartKickAt < 0.25) return;
+  const dir = team === 'red' ? -1 : 1;
+  // 在出球瞬间锁定越位线：对方球员沿进攻方向的「前进值」，取倒数第二名防守球员。
+  // 门将最靠后算第一，最后一个后卫算第二，所以取升序的第二大。
+  const forward = (p) => p.pos.y * dir;
+  const defenders = players.filter((p) => p.team !== team).map(forward).sort((a, b) => a - b);
+  const line = defenders.length >= 2 ? defenders[defenders.length - 2] : defenders[0];
+  offsideWatch = {
+    team,
+    dir,
+    kicker: player,
+    line: line === undefined ? -Infinity : line,
+    ballForward: fromZ * dir, // 出球点相对进攻方向的位置
+    expires: elapsed + 4,
+  };
+});
+
+// 接球时判定越位：本队球员在对方半场、越过出球点和越位线才算越位。
+// 对方先碰球（拦截/解围）或本队门将接球都不判，并结束本次监视。
+function checkOffsideAtReceipt(player) {
+  if (!offsideWatch) return false;
+  if (elapsed > offsideWatch.expires) {
+    offsideWatch = null;
+    return false;
+  }
+  const watch = offsideWatch;
+  if (player.team !== watch.team || player.isGoalkeeper) {
+    offsideWatch = null;
+    return false;
+  }
+  if (player === watch.kicker) return false; // 出球者本人不算接球
+  offsideWatch = null; // 本队队友已经接手，这次越位监视到此为止
+  const at = player.pos.y * watch.dir;
+  if (at <= 0.5) return false; // 本方半场不越位
+  if (at <= watch.ballForward + 0.4) return false; // 没越过出球点不越位
+  if (at <= watch.line + 0.4) return false; // 没越过倒数第二名防守球员不越位
+  // 越位成立：鸣哨，球权交给对方，在越位发生处罚任意球
+  const other = player.team === 'red' ? 'blue' : 'red';
+  sfx('whistle');
+  addShake(0.1, 0.12);
+  const x = THREE.MathUtils.clamp(player.pos.x, -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
+  const z = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + 4, FIELD.halfLength - 4);
+  beginRestart('freekick', other, x, z);
+  // 放在 beginRestart 之后，避免开球提示把越位提示盖掉
+  showToast(`${player.team === 'red' ? '红队' : '蓝队'}越位！${other === 'red' ? '红队' : '蓝队'}任意球`, 2200);
+  return true;
+}
+
 let state = 'ready';
 let elapsed = 0;
 let toastTimer = 0;
 let humanCallTimer = 0;
 let restartState = null;
-// 门将持球计时：5 人制规则，门将持球超过 4 秒判违例
-const KEEPER_HOLD_LIMIT = 4;
+// 11 人制越位监视：出球瞬间锁定越位线，接球时判定是否越位
+let offsideWatch = null;
+// 最近一次定位球开球时刻，用来豁免开球/角球/任意球的越位判定
+let restartKickAt = -1;
+// 门将持球计时：11 人制规则，门将持球超过 6 秒判违例
+const KEEPER_HOLD_LIMIT = 6;
 let keeperHoldTime = 0;
 let keeperHoldOwner = null;
 const clock = new THREE.Clock();
@@ -215,11 +271,16 @@ function switchPlayer(step) {
 }
 
 function resetMatch() {
+  const teamSize = redFormation.length;
   redFormation.forEach(([x, z], index) => players[index].setPosition(x, z));
-  blueFormation.forEach(([x, z], index) => players[5 + index].setPosition(x, z));
+  blueFormation.forEach(([x, z], index) => players[teamSize + index].setPosition(x, z));
   ball.holder = null;
   ball.reset();
   resetAI();
+  offsideWatch = null;
+  restartKickAt = -1;
+  keeperHoldOwner = null;
+  keeperHoldTime = 0;
   for (const player of players) {
     player.tackleTimer = 0;
     player.tackleCooldown = 0;
@@ -547,6 +608,7 @@ function takeRestart(action, p, percent) {
   }
 
   ball.frozen = false;
+  restartKickAt = elapsed; // 定位球开出，豁免越位
   kickBall(ball, originX, originZ, originX + dir.x * reach, originZ + dir.y * reach, power, 'red', taker, type2, loft);
   if (taker) taker.kickCooldown = 0.7;
   human.kickCooldown = Math.max(human.kickCooldown, 0.45);
@@ -722,6 +784,8 @@ function handleBallContact() {
     const armReach = player.isGoalkeeper ? (player.diveTimer > 0 ? 0.45 : 0.15) : 0;
     const minDistance = player.radius + ball.radius + armReach;
     if (distance < minDistance && distance > 0.001) {
+      // 越位判定：来球是队友传的、且接球人处在越位位置 → 鸣哨判罚
+      if (checkOffsideAtReceipt(player)) return;
       // 刚停下来的球先贴在脚下，不要马上又被身体撞开
       if (player.trapHoldTimer > 0) continue;
       // 门将：慢球/扑救路线上的球直接抱住，大力射门则单拳托出
@@ -978,7 +1042,7 @@ function setupKickoff(team) {
   const squad = players.filter((player) => player.team === team && !player.isGoalkeeper);
   squad.sort((a, b) => (b.role === 'ST' ? 1 : 0) - (a.role === 'ST' ? 1 : 0));
   const taker = squad[0];
-  const circle = 4.8;
+  const circle = FIELD.centerRadius + 0.7;
 
   for (const player of players) {
     if (player === taker) {
@@ -1123,6 +1187,7 @@ function completeRestart() {
   const { type, team, taker } = restartState;
   restartState = null;
   ball.frozen = false;
+  restartKickAt = elapsed; // AI 定位球开出，豁免越位
   if (!taker) return;
 
   const zSign = Math.sign(ball.pos.y) || (team === 'red' ? -1 : 1);
@@ -1358,7 +1423,7 @@ function animate() {
     }
     autoSelectCarrier();
 
-    // 门将 4 秒持球规则：超时判违例，球权交给对方，在门将位置开任意球
+    // 门将 6 秒持球规则：超时判违例，球权交给对方，在门将位置开任意球
     if (ball.holder && ball.holder.isGoalkeeper) {
       const keeper = ball.holder;
       if (keeper !== keeperHoldOwner) {
@@ -1377,7 +1442,7 @@ function animate() {
         keeper.holdRing.visible = false;
         ball.holder = null;
         sfx('whistle');
-        showToast('门将持球超过 4 秒 · 违例，对方前场任意球', 2200);
+        showToast('门将持球超过 6 秒 · 违例，对方前场任意球', 2200);
         if (human === keeper) handOffKeeper();
         beginRestart('freekick', otherTeam, keeper.pos.x, keeper.pos.y);
       }

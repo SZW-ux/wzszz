@@ -6,6 +6,13 @@ const desired = new THREE.Vector2();
 const planTimers = { red: 0, blue: 0 };
 const lastCarrier = { red: null, blue: null };
 
+// 出球事件钩子：由主循环注册，用来在传球瞬间锁定越位线。
+// 放在这里是因为所有出球（玩家和 AI）最终都经过 kickBall，是唯一可靠的挂钩点。
+let kickListener = null;
+export function setKickListener(fn) {
+  kickListener = fn;
+}
+
 function dirOf(team) {
   return team === 'red' ? -1 : 1;
 }
@@ -46,6 +53,8 @@ export function kickBall(ball, fromX, fromZ, toX, toZ, power, team = null, playe
     player.playAnimation(type, duration);
     sfx(type === 'shoot' ? 'shoot' : type === 'throw' ? 'pass' : loft > 0.3 ? 'kick' : 'pass');
   }
+  // 每一次出球都通知主循环：传球瞬间锁定越位线。射门/界外球/角球/球门球由主循环判定是否豁免。
+  if (kickListener) kickListener(ball, team, player, type, fromX, fromZ);
 }
 
 // AI 出脚前先蓄力一小段时间，脚下的蓄力条会跟着涨，出脚更有预兆
@@ -107,27 +116,26 @@ export function startTackle(player, targetX, targetZ) {
   return true;
 }
 
-// 按角色和球的位置计算阵型落位：progress = +1 全线压上，-1 全线回收
+// 按 4-4-2 阵型基准位和球的位置计算落位：progress = +1 全线压上，-1 全线回收。
+// 每个球员有自己的 home 槽位，横向保持分工、纵向随球整体移动，不会 11 人挤成一团。
 function formationTarget(team, player, ball) {
   const dir = dirOf(team);
   const progress = clamp((ball.pos.y * dir) / FIELD.halfLength, -1, 1);
   const defend = clamp(-progress, 0, 1);
 
-  const layout = {
-    DF: { base: -9, push: 9, side: 7 },
-    MF: { base: 0, push: 9, side: 0 },
-    ST: { base: 9, push: 5, side: 0 },
-  };
-  const slot = layout[player.role] || layout.MF;
+  // home 是以 red 视角存的（负 z = 进攻方向）。蓝队沿 z 镜像。
+  const sign = team === 'red' ? 1 : -1;
+  const homeX = player.home ? player.home.x : 0;
+  const homeZ = player.home ? player.home.y * sign : 0;
 
-  let side = 0;
-  if (player.role === 'DF') side = player.index === 1 ? -slot.side : slot.side;
+  // 前压/回收的幅度按角色区分：后卫少动，中场居中，前锋跟着压上
+  const push = player.role === 'DF' ? 9 : player.role === 'MF' ? 15 : 13;
+  const shift = progress * push;
+  // 防守时横向收紧到中路，进攻时回到各自边路
+  const spread = 1 - defend * 0.22;
 
-  // 防守时横向收紧，进攻时拉开，整体随球平移
-  const spread = 1 - defend * 0.3;
-  const x = clamp(side * spread + ball.pos.x * (0.32 - defend * 0.12), -15, 15);
-  const a = slot.base + progress * slot.push;
-  const z = clamp(dir * a, -FIELD.halfLength + 3, FIELD.halfLength - 3);
+  const x = clamp(homeX * spread + ball.pos.x * (0.3 - defend * 0.12), -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
+  const z = clamp(homeZ + dir * shift, -FIELD.halfLength + 3, FIELD.halfLength - 3);
   return { x, z };
 }
 
@@ -183,6 +191,22 @@ function laneScore(from, to, allPlayers, team) {
   return min === Infinity ? 12 : min;
 }
 
+// 11 人制越位判定：接球人在对方半场、比出球点更靠近对方球门、
+// 且比「倒数第二名防守球员」（含门将）更靠前，才算处在越位位置。
+// 传球选人时用它跳过越位队友，接球时的正式吹罚在主循环里做。
+function isOffsidePosition(receiver, team, allPlayers, dir, fromPos) {
+  const forward = (p) => p.pos.y * dir;
+  const at = forward(receiver);
+  if (at <= 0.5) return false; // 本方半场不越位
+  if (at <= forward(fromPos) + 0.4) return false; // 没越过出球点不越位
+  const defenders = allPlayers.filter((p) => p.team !== team).map(forward).sort((a, b) => a - b);
+  // 越位线 = 倒数第二名防守球员（门将最靠后算第一，最后一名后卫算第二）。
+  // forward 越大越靠近被进攻的球门，所以取升序的第二大 = 倒数第二。
+  const line = defenders.length >= 2 ? defenders[defenders.length - 2] : defenders[0];
+  if (line === undefined) return false;
+  return at > line + 0.4;
+}
+
 // 传球选人：按「这次传球值不值」打分，挑最合适的那个队友。
 // 权重围绕真实足球的决策：线路安全 > 接球空间 > 推进价值 > 跑位配合。
 function findPassTarget(player, team, allPlayers, dir) {
@@ -193,6 +217,7 @@ function findPassTarget(player, team, allPlayers, dir) {
     if (mate.team !== team || mate === player || mate.isGoalkeeper) continue;
     const distance = dist(player.pos, mate.pos);
     if (distance < 4 || distance > 24) continue;
+    if (isOffsidePosition(mate, team, allPlayers, dir, player)) continue;
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
     const openness = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 8);
     // 被盯死或者传球线被堵死，不是合适的接球人
@@ -208,7 +233,7 @@ function findPassTarget(player, team, allPlayers, dir) {
       distance * 0.16 -
       (ahead < -3 ? 2 : 0);
     // 接球后直接进射门范围，额外加分
-    if (ahead > 0 && Math.abs(mate.pos.y - goalZ) < 16.5) score += 2.2;
+    if (ahead > 0 && Math.abs(mate.pos.y - goalZ) < 22) score += 2.2;
     // 长传失误率更高，超过 18 米开始扣分
     if (distance > 18) score -= (distance - 18) * 0.8;
     if (score > bestScore) {
@@ -228,6 +253,7 @@ function chooseKeeperOutlet(player, team, allPlayers, dir, short) {
     if (mate.team !== team || mate === player || mate.isGoalkeeper) continue;
     const d = dist(player.pos, mate.pos);
     if (short ? (d < 4 || d > 24) : (d < 8 || d > 52)) continue;
+    if (isOffsidePosition(mate, team, allPlayers, dir, player)) continue;
     const open = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 9);
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
     const ahead = (mate.pos.y - player.pos.y) * dir;
@@ -386,7 +412,7 @@ function planGoalkeeper(player, team, allPlayers, ball) {
   }
   const keeperEta = distanceToBall / Math.max(player.speed * 1.15, 1);
   // 只在禁区里扫荡，别为了一个死球跑到大禁区外把空门让出来
-  const inPenaltyBox = Math.abs(ball.pos.x) < FIELD.halfWidth * 0.55 && ballToGoal < 7;
+  const inPenaltyBox = Math.abs(ball.pos.x) < FIELD.penaltyHalfWidth && ballToGoal < FIELD.penaltyDepth;
   const sweep =
     !opponentCarrying &&
     inPenaltyBox &&
@@ -428,7 +454,7 @@ function planCarrier(player, team, allPlayers, ball) {
   const pressure = nearestOpponentDistance(player.pos, allPlayers, team);
   const opponentKeeper = allPlayers.find((candidate) => candidate.team === other(team) && candidate.isGoalkeeper);
 
-  if (goalDistance < 16.5 && player.kickCooldown <= 0 && player.holdTimer <= 0) {
+  if (goalDistance < 22 && player.kickCooldown <= 0 && player.holdTimer <= 0) {
     // 往门将的反方向打，落点尽量贴柱：门将扑得到 3 米内，死角才进得去
     const aimX = opponentKeeper
       ? clamp(-Math.sign(opponentKeeper.pos.x || 1) * (3.9 + Math.random() * 1.5), -5.4, 5.4)
@@ -440,9 +466,9 @@ function planCarrier(player, team, allPlayers, ball) {
     return;
   }
 
-  const longRange = player.role === 'ST' ? 32 : player.role === 'MF' ? 26 : 16;
+  const longRange = player.role === 'ST' ? 42 : player.role === 'MF' ? 34 : 22;
   const shootChance = player.role === 'ST' ? 0.26 : player.role === 'MF' ? 0.14 : 0.04;
-  if (goalDistance >= 16.5 && goalDistance < longRange && player.kickCooldown <= 0 && player.holdTimer <= 0) {
+  if (goalDistance >= 22 && goalDistance < longRange && player.kickCooldown <= 0 && player.holdTimer <= 0) {
     const aimX = clamp((Math.random() - 0.5) * 9, -4.5, 4.5);
     const lane = laneScore(player.pos, { x: aimX, y: goalZ }, allPlayers, team);
     if (lane > 2.8 && Math.random() < shootChance) {
@@ -526,7 +552,7 @@ function planCarrier(player, team, allPlayers, ball) {
     }
   }
   const escapeX = danger ? player.pos.x + (player.pos.x - danger.pos.x) * 1.2 : player.pos.x;
-  setIntent(player, 'dribble', clamp(escapeX * 0.8, -15, 15), goalZ, 0.72);
+  setIntent(player, 'dribble', clamp(escapeX * 0.8, -FIELD.halfWidth + 2, FIELD.halfWidth - 2), goalZ, 0.72);
 }
 
 function planSupport(player, team, allPlayers, carrier, dir) {
@@ -561,7 +587,7 @@ function planSupport(player, team, allPlayers, carrier, dir) {
     }
   });
 
-  const bestX = clamp(best[0], -15, 15);
+  const bestX = clamp(best[0], -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
   const bestZ = clamp(best[1], -FIELD.halfLength + 3, FIELD.halfLength - 3);
   const openness = nearestOpponentDistance({ x: bestX, y: bestZ }, allPlayers, team);
   const carrierDistance = dist(carrier.pos, { x: bestX, y: bestZ });
@@ -601,7 +627,7 @@ function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarr
 
   if (mark) {
     // 站在对手与本方球门之间，保持一两步距离
-    const x = clamp(mark.pos.x + (shape.x - mark.pos.x) * 0.55, -15, 15);
+    const x = clamp(mark.pos.x + (shape.x - mark.pos.x) * 0.55, -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
     const z = clamp(mark.pos.y + (ownGoalZ - mark.pos.y) * 0.16, -FIELD.halfLength + 3, FIELD.halfLength - 3);
     setIntent(player, 'mark', x, z, 0.7);
     return;
