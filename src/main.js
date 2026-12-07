@@ -24,7 +24,8 @@ const clockEl = document.getElementById('match-clock');
 const halfEl = document.getElementById('match-half');
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x102008);
+// 露天球场：晴朗天空作为背景，和 world.js 里的雾用同一个颜色
+scene.background = new THREE.Color(0x9fc6e8);
 
 // FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧
 const VIEW_SIZE = 56;
@@ -69,8 +70,10 @@ function resizeRenderer() {
 resizeRenderer();
 app.appendChild(renderer.domElement);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.62));
-const sun = new THREE.DirectionalLight(0xfff4dc, 0.95);
+// 户外光照：天空蓝 + 草地绿的半球光，阴影区不再死黑
+scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x3f6b2a, 0.42));
+scene.add(new THREE.AmbientLight(0xffffff, 0.48));
+const sun = new THREE.DirectionalLight(0xfff4dc, 1.0);
 sun.position.set(38, 62, -26);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -83,7 +86,7 @@ sun.shadow.camera.far = 220;
 sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.03;
 scene.add(sun);
-const fillLight = new THREE.DirectionalLight(0xdfe9ff, 0.24);
+const fillLight = new THREE.DirectionalLight(0xdfe9ff, 0.16);
 fillLight.position.set(-20, 24, -30);
 scene.add(fillLight);
 

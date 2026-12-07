@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyGrassShader } from './shaders.js';
-import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
+import { pitchTexture, surroundTexture, netTexture, partTexture } from './textures.js';
 
 // 11 人制场地：按标准 105×68 的比例缩放，保留街机可玩性
 export const FIELD = {
@@ -98,36 +98,64 @@ function buildGoal(scene, z, sign) {
   scene.add(line(gw * 2 + 0.5, 0.22, 0, z));
 }
 
-// 远端看台 + 近端矮树篱：把画面上下留白填满，球场一下子有了"赛场"感
-function buildStands(scene, hw, hl) {
-  const length = hl * 2 + 20;
+// 露天球场：不要贴着边线的看台和高广告墙，只用低矮围栏和远处树木勾出边界。
+// 摄像机在 +x 一侧，所以近侧只放矮灌木，远处才放树，避免挡住球场。
+function buildOpenSurrounds(scene, hw, hl) {
+  const fenceX = hw + 9;
+  const fenceZ = hl + 9;
+  const postColor = 0x6b7a5f;
+  const railColor = 0xe8eee4;
+  const postStep = 8;
 
-  const crowdMap = crowdTexture.clone();
-  crowdMap.wrapS = THREE.RepeatWrapping;
-  crowdMap.wrapT = THREE.RepeatWrapping;
-  crowdMap.repeat.set(length / 5.5, 1);
-  crowdMap.needsUpdate = true;
-  const crowd = new THREE.Mesh(
-    new THREE.BoxGeometry(0.7, 3.2, length),
-    new THREE.MeshLambertMaterial({ map: crowdMap })
-  );
-  crowd.position.set(-hw - 2.6, 1.6, 0);
-  scene.add(crowd);
-
-  // 看台顶盖，给个厚度与阴影边
-  scene.add(box(2.4, 0.3, length, 0x24313f, -hw - 3.2, 3.34, 0));
-  scene.add(box(0.5, 0.26, length, 0xdfe6ef, -hw - 2.2, 3.22, 0));
-
-  // 近端边线广告牌：短段拼接，颜色交替，一眼就是老式球场
-  const adColors = [0xc9412f, 0x2f6fc0, 0xe0b53a, 0x2f8a53, 0xdcdcd4, 0x8a3fa0];
-  const seg = 7;
-  const count = Math.floor(length / seg);
-  for (let i = 0; i < count; i++) {
-    const z = -length / 2 + seg / 2 + i * seg;
-    scene.add(box(0.5, 1.45, seg - 0.5, adColors[i % adColors.length], hw + 2.6, 0.72, z));
+  // 稀疏的围栏立柱 + 两道细横杆：看得出边界，但不把场地围死
+  for (let z = -fenceZ; z <= fenceZ; z += postStep) {
+    scene.add(box(0.16, 1.05, 0.16, postColor, -fenceX, 0.52, z));
+    scene.add(box(0.16, 1.05, 0.16, postColor, fenceX, 0.52, z));
   }
-  scene.add(box(0.7, 0.16, length, 0xf2f5f0, hw + 2.6, 1.52, 0));
-  scene.add(box(0.9, 0.22, length, 0x11220e, hw + 2.6, 0.11, 0));
+  for (let x = -fenceX; x <= fenceX; x += postStep) {
+    scene.add(box(0.16, 1.05, 0.16, postColor, x, 0.52, -fenceZ));
+    scene.add(box(0.16, 1.05, 0.16, postColor, x, 0.52, fenceZ));
+  }
+  for (const side of [-1, 1]) {
+    scene.add(box(0.09, 0.09, fenceZ * 2, railColor, side * fenceX, 0.95, 0));
+    scene.add(box(fenceX * 2, 0.09, 0.09, railColor, 0, 0.95, side * fenceZ));
+  }
+
+  const treeTrunk = 0x5a3d24;
+  const treeColors = [0x2e6b32, 0x39773a, 0x245b29];
+  const addTree = (x, z, scale) => {
+    const color = treeColors[Math.abs(Math.round(x + z)) % treeColors.length];
+    scene.add(box(0.5 * scale, 2.1 * scale, 0.5 * scale, treeTrunk, x, 1.05 * scale, z));
+    scene.add(box(2.5 * scale, 1.9 * scale, 2.5 * scale, color, x, 2.7 * scale, z));
+    scene.add(box(1.7 * scale, 1.3 * scale, 1.7 * scale, color, x, 3.8 * scale, z));
+  };
+  const addBush = (x, z) => {
+    scene.add(box(1.8, 0.8, 2.2, 0x3f7a36, x, 0.4, z));
+  };
+
+  // 远端（-x）和两条底线外侧的树：错落排布，留出大片天空和草地
+  for (let i = 0; i < 14; i++) {
+    const row = Math.floor(i / 5);
+    addTree(-hw - 20 - row * 11, -hl - 14 + (i % 5) * 13, 0.85 + (i % 3) * 0.16);
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = -hw - 6 + i * 8;
+    addTree(x, hl + 19, 0.8 + (i % 3) * 0.14);
+    addTree(x, -hl - 19, 0.8 + ((i + 1) % 3) * 0.14);
+  }
+  // 近侧（摄像机方向）只放矮灌木，既有层次又不遮球场
+  for (let i = 0; i < 11; i++) {
+    addBush(hw + 17, -hl + i * ((hl * 2) / 10));
+  }
+
+  // 几片淡淡的云，强化了"露天"而不是室内球场的空间感
+  const cloudMaterial = { transparent: true, opacity: 0.78, depthWrite: false };
+  for (let i = 0; i < 6; i++) {
+    const x = -74 - i * 15;
+    const z = -58 + i * 23;
+    scene.add(box(15, 0.7, 3.2, 0xffffff, x, 25, z, cloudMaterial));
+    scene.add(box(9, 0.7, 2.8, 0xffffff, x - 3, 26, z + 1.4, cloudMaterial));
+  }
 }
 
 function buildCornerFlag(scene, x, z) {
@@ -140,14 +168,16 @@ function buildCornerFlag(scene, x, z) {
 export function createWorld(scene) {
   const { halfWidth: hw, halfLength: hl, goalHalfWidth: gw } = FIELD;
 
-  // 场外深色草地，衬出球场
+  // 露天球场：大片场外草地一直铺到远处，再用雾融进天空，不再被看台墙截断
+  const outerSizeX = hw * 2 + 240;
+  const outerSizeZ = hl * 2 + 240;
   const surround = surroundTexture.clone();
   surround.wrapS = THREE.RepeatWrapping;
   surround.wrapT = THREE.RepeatWrapping;
-  surround.repeat.set((hw * 2 + 90) / 7, (hl * 2 + 90) / 7);
+  surround.repeat.set(outerSizeX / 7, outerSizeZ / 7);
   surround.needsUpdate = true;
   const outer = new THREE.Mesh(
-    new THREE.PlaneGeometry(hw * 2 + 90, hl * 2 + 90),
+    new THREE.PlaneGeometry(outerSizeX, outerSizeZ),
     new THREE.MeshLambertMaterial({ map: surround })
   );
   outer.rotation.x = -Math.PI / 2;
@@ -266,7 +296,9 @@ export function createWorld(scene) {
     }
   }
 
-  buildStands(scene, hw, hl);
+  // 远处草地淡入天空；球场本体离摄像机约 140，雾从 190 之后才生效
+  scene.fog = new THREE.Fog(0x9fc6e8, 190, 350);
+  buildOpenSurrounds(scene, hw, hl);
 
   buildCornerFlag(scene, -hw, -hl);
   buildCornerFlag(scene, hw, -hl);
