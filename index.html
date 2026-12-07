@@ -16,6 +16,7 @@
     <div class="hud-center">
       <div id="match-clock" class="match-clock">0'</div>
       <div id="match-half" class="match-half">上半场</div>
+      <div id="weather-label" class="weather-label" data-weather="sunny">晴天</div>
     </div>
     <div class="hud-side hud-blue"><span id="score-blue" class="score-num">0</span> 蓝队</div>
   </div>
@@ -60,6 +61,7 @@
         <p>开球时对手退出中圈、双方各在本方半场；边线出界由场内最后触球方的对手手抛界外球。</p>
         <p>底线出界：最后触球的是防守方判角球，是进攻方判球门球（小禁区内用脚开）。</p>
         <p>门将抱球、球门球、角球、手抛界外球、任意球都由你亲自开出，站着不开发会自动开出。</p>
+        <p>天气：开局随机，比赛中会定时变化（晴、多云、下雨、下雪）；雨天场地湿暗、雪天覆盖薄雪，天空与光照同步改变，按 T 可随时随机切换。</p>
         <p>门将持球超过 6 秒判违例，球权交给对方；刚出球时受保护，不能直接抢断。</p>
         <p>冲刺消耗体力，体力见底会退回普通跑速；射门打中门柱/横梁会弹回场内。</p>
         <p>乌龙球同样计入比分（算在得分方名下）；终场比分相同为平局。</p>
@@ -76,6 +78,7 @@
         <div><span class="key">L</span> 铲球（背后/未触球会犯规）</div>
         <div><span class="key">C</span> 跟随 / 全场视角切换</div>
         <div><span class="key">M</span> 静音 / 开音效</div>
+        <div><span class="key">T</span> 切换天气（随机）</div>
         <div class="hint">镜头默认跟着你控制的球员移动；按 C 切到全场视角看整体站位，再按 C 切回跟随。从左往右进攻，球门在左右两侧；下半场易边后镜头翻转，按键方向始终按屏幕来</div>
         <div class="hint">传球 / 射门方向 = 你当前的移动方向，带球时地面淡蓝箭头就是出球方向；传球会优先找顺脚、有空当且正在前插的队友</div>
         <div class="hint">传球 / 射门可长按蓄力，松开出脚，脚下方块条越满球速越快；轻按直接出脚，收脚更快</div>

@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 
-// 全场景共用的时间 uniform，草皮风吹动画靠它推进
-export const grassUniforms = { uGrassTime: { value: 0 } };
+// 全场景共用的时间 uniform，草皮风吹动画靠它推进；uWet/uSnow 由天气系统驱动
+export const grassUniforms = {
+  uGrassTime: { value: 0 },
+  uWet: { value: 0 },
+  uSnow: { value: 0 },
+};
 
 export function updateShaderTime(time) {
   grassUniforms.uGrassTime.value = time;
@@ -12,13 +16,15 @@ export function updateShaderTime(time) {
 export function applyGrassShader(material) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTime = grassUniforms.uGrassTime;
+    shader.uniforms.uWet = grassUniforms.uWet;
+    shader.uniforms.uSnow = grassUniforms.uSnow;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vGrassUv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGrassUv = position.xy;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nuniform float uGrassTime;\nvarying vec2 vGrassUv;'
+        '#include <common>\nuniform float uGrassTime;\nuniform float uWet;\nuniform float uSnow;\nvarying vec2 vGrassUv;'
       )
       .replace(
         '#include <color_fragment>',
@@ -26,7 +32,10 @@ export function applyGrassShader(material) {
         float wind = sin(vGrassUv.x * 0.42 + vGrassUv.y * 0.16 - uGrassTime * 1.45);
         float ripple = sin(vGrassUv.y * 0.72 - vGrassUv.x * 0.24 + uGrassTime * 0.95);
         float shade = 0.935 + wind * 0.05 + ripple * 0.025;
-        diffuseColor.rgb *= shade;`
+        diffuseColor.rgb *= shade;
+        // 雨天草地湿暗，雪天覆上一层浅白，条纹另由 setPitchWeather 减淡
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.66, 0.72, 0.76), uWet);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.81, 0.85, 0.88), uSnow * 0.74);`
       );
   };
   material.needsUpdate = true;

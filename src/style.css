@@ -88,6 +88,20 @@ html, body {
   z-index: 10;
 }
 
+/* HUD 中间天气标签：颜色随天气变化 */
+.weather-label {
+  margin-top: 2px;
+  padding: 1px 8px;
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: #ffe9a8;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+.weather-label[data-weather='cloudy'] { color: #d3dde3; }
+.weather-label[data-weather='rain'] { color: #9fd8ff; border-color: rgba(159, 216, 255, 0.5); }
+.weather-label[data-weather='snow'] { color: #e8f6ff; border-color: rgba(232, 246, 255, 0.55); }
+
 /* 左下角体力条：冲刺会掉，站着慢慢回 */
 .stamina {
   position: fixed;

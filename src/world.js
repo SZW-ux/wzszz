@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyGrassShader, applyCrowdShader } from './shaders.js';
+import { applyGrassShader, applyCrowdShader, grassUniforms } from './shaders.js';
 import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
 // 标准 11 人制场地：105×68 米，球门 7.32×2.44 米
@@ -264,6 +264,16 @@ function buildCornerFlag(scene, x, z) {
   scene.add(flag);
 }
 
+// 天气对草地的影响：湿暗/覆雪由着色器完成，割草条纹在雪天淡出
+const pitchStripes = [];
+export function setPitchWeather(wet, snow) {
+  grassUniforms.uWet.value = wet;
+  grassUniforms.uSnow.value = snow;
+  for (const stripe of pitchStripes) {
+    stripe.material.opacity = 0.16 * (1 - snow * 0.85);
+  }
+}
+
 export function createWorld(scene) {
   const { halfWidth: hw, halfLength: hl, goalHalfWidth: gw } = FIELD;
 
@@ -299,6 +309,7 @@ export function createWorld(scene) {
 
   // 割草条纹：半透明暗色长条叠加，比用贴图重复更干净
   const stripeCount = 13;
+  pitchStripes.length = 0;
   const stripeDepth = (hl * 2) / stripeCount;
   for (let i = 0; i < stripeCount; i += 2) {
     const stripe = new THREE.Mesh(
@@ -307,6 +318,7 @@ export function createWorld(scene) {
     );
     stripe.rotation.x = -Math.PI / 2;
     stripe.position.set(0, 0.012, -hl + stripeDepth / 2 + i * stripeDepth);
+    pitchStripes.push(stripe);
     scene.add(stripe);
   }
 

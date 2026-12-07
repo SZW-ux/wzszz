@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createWorld, FIELD, updateStadium } from './world.js';
+import { createWorld, FIELD, updateStadium, setPitchWeather } from './world.js';
+import { createWeatherSystem, randomWeatherId, weatherLabel } from './weather.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
 import { updateAI, kickBall, resetAI, startTackle, separate, setKickListener } from './ai.js';
@@ -25,6 +26,7 @@ const halfEl = document.getElementById('match-half');
 const minimapEl = document.getElementById('minimap');
 const minimapCanvas = document.getElementById('minimap-canvas');
 const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+const weatherEl = document.getElementById('weather-label');
 
 const scene = new THREE.Scene();
 // 露天球场：晴朗天空作为背景，和 world.js 里的雾用同一个颜色
@@ -84,8 +86,10 @@ resizeRenderer();
 app.appendChild(renderer.domElement);
 
 // 户外光照：天空蓝 + 草地绿的半球光，阴影区不再死黑
-scene.add(new THREE.HemisphereLight(0xcfe6ff, 0x3f6b2a, 0.42));
-scene.add(new THREE.AmbientLight(0xffffff, 0.48));
+const hemi = new THREE.HemisphereLight(0xcfe6ff, 0x3f6b2a, 0.42);
+scene.add(hemi);
+const ambient = new THREE.AmbientLight(0xffffff, 0.48);
+scene.add(ambient);
 const sun = new THREE.DirectionalLight(0xfff4dc, 1.0);
 sun.position.set(38, 62, -26);
 sun.castShadow = true;
@@ -104,6 +108,26 @@ fillLight.position.set(-20, 24, -30);
 scene.add(fillLight);
 
 createWorld(scene);
+
+// 天气：默认晴天，比赛开始后随机换；雨雪粒子与光照/雾/草地一起过渡
+const weather = createWeatherSystem(scene, { hemi, ambient, sun, fill: fillLight });
+let weatherTimer = 0;
+let nextWeatherAt = 75;
+
+function updateWeatherLabel() {
+  if (!weatherEl) return;
+  if (weatherEl.textContent !== weather.label) weatherEl.textContent = weather.label;
+  if (weatherEl.dataset.weather !== weather.id) weatherEl.dataset.weather = weather.id;
+}
+
+function changeWeather(manual = false) {
+  const id = randomWeatherId(weather.id);
+  if (!weather.setWeather(id)) return;
+  updateWeatherLabel();
+  showToast(`${manual ? '切换天气' : '天气变化'} · ${weatherLabel(id)}`, 2200);
+  weatherTimer = 0;
+  nextWeatherAt = 68 + Math.random() * 34;
+}
 
 const players = [];
 let redFormationId = '442';
@@ -468,6 +492,10 @@ function resetMatch() {
   refreshViewTarget();
   followX = human.pos.x;
   followZ = human.pos.y;
+  weather.setWeather(randomWeatherId(weather.id), true);
+  weatherTimer = 0;
+  nextWeatherAt = 68 + Math.random() * 34;
+  updateWeatherLabel();
   state = 'playing';
   startScreen.classList.add('hidden');
   resultScreen.classList.add('hidden');
@@ -2034,6 +2062,11 @@ function animate() {
   );
   camera.lookAt(followX, 0, followZ);
 
+  // 雨雪跟随镜头注视点循环下落；草地湿润/积雪同步变化
+  const weatherPitch = weather.update(dt, followX, followZ, renderer.getPixelRatio());
+  setPitchWeather(weatherPitch.wet, weatherPitch.snow);
+  updateWeatherLabel();
+
   if (state === 'playing') {
     if (input.consume('KeyC')) {
       cameraMode = cameraMode === 'follow' ? 'full' : 'follow';
@@ -2043,6 +2076,9 @@ function animate() {
     if (input.consume('KeyM')) {
       showToast(toggleMute() ? '静音' : '音效开启', 900);
     }
+    if (input.consume('KeyT')) changeWeather(true);
+    weatherTimer += dt;
+    if (weatherTimer >= nextWeatherAt) changeWeather();
     for (const player of players) {
       player.dribbling = false;
       player.hasBall = false;
