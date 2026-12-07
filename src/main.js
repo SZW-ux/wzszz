@@ -260,8 +260,9 @@ function resetMatch() {
   resultScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   sfx('whistle');
-  // 真正的开球：双方退回本方半场、对手退出中圈，由红队把球开出
-  beginRestart('kickoff', 'red', 0, 0);
+  // 真正的开球：双方退回本方半场、对手退出中圈，哪队开球每局随机
+  const kickoffTeam = Math.random() < 0.5 ? 'red' : 'blue';
+  beginRestart('kickoff', kickoffTeam, 0, 0);
 }
 
 // 进球瞬间：先停一拍慢慢庆祝，再弹结算面板
