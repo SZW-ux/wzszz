@@ -722,7 +722,7 @@ function executeIntent(player, ball, dt, team, aerial = false) {
   }
 }
 
-function separate(players) {
+export function separate(players) {
   for (let i = 0; i < players.length; i++) {
     for (let j = i + 1; j < players.length; j++) {
       const a = players[i];

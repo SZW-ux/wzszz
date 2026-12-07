@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createWorld, FIELD } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
-import { updateAI, kickBall, resetAI, startTackle } from './ai.js';
+import { updateAI, kickBall, resetAI, startTackle, separate } from './ai.js';
 import { initAudio, sfx, toggleMute } from './audio.js';
 
 const app = document.getElementById('app');
@@ -1342,8 +1342,13 @@ function animate() {
     } else {
       if (input.consume('Tab')) switchPlayer(1);
       updateHuman(dt);
-      // 开球还没开出：双方站定，不许提前跑位或越过半场
-      if (!(restartState && restartState.type === 'kickoff')) updateAI(players, ball, dt);
+      // 开球还没开出：双方站定，不许提前跑位或越过半场。
+      // 但球员的身体分离必须照常做，否则玩家带动开球者撞向对手时会穿过去、两人卡在一起。
+      if (restartState && restartState.type === 'kickoff') {
+        separate(players);
+      } else {
+        updateAI(players, ball, dt);
+      }
 
       // 定位球开球者可以站到边线/底线外一点点，像真实界外球那样
       const restartTaker = restartState ? restartState.taker : null;
@@ -1352,6 +1357,11 @@ function animate() {
         const pad = player === restartTaker ? -1.1 : 1;
         player.pos.x = THREE.MathUtils.clamp(player.pos.x, -FIELD.halfWidth + pad, FIELD.halfWidth - pad);
         player.pos.y = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + pad, FIELD.halfLength - pad);
+        // 开球者必须留在本方半场、球的后方，不能跑进对手堆里把自己卡住
+        if (restartState && restartState.type === 'kickoff' && player === restartTaker) {
+          const ownSign = restartState.team === 'red' ? 1 : -1;
+          if (player.pos.y * ownSign < 0.7) player.pos.y = ownSign * 0.7;
+        }
         if (player.vel.length() > player.speed * 1.35) player.vel.setLength(player.speed * 1.35);
       }
       // 门将把球抱在手里时，对方贴不上来掏球
