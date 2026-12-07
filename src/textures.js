@@ -318,18 +318,78 @@ export const surroundTexture = pixelTexture(64, (ctx, size) => {
   }
 });
 
-export const ballTexture = pixelTexture(24, (ctx, size) => {
-  ctx.fillStyle = '#f8f8f4';
-  ctx.fillRect(0, 0, size, size);
-  ctx.fillStyle = '#d8d8d0';
-  ctx.fillRect(0, size - 6, size, 6);
-  ctx.fillStyle = '#1b1b1b';
-  ctx.fillRect(2, 2, 6, 6);
-  ctx.fillRect(16, 2, 6, 6);
-  ctx.fillRect(8, 9, 8, 7);
-  ctx.fillRect(2, 16, 6, 6);
-  ctx.fillRect(16, 16, 6, 6);
-});
+// 经典黑白足球：等距圆柱投影贴图（宽高 2:1）。
+// 黑色五边形错行铺在几条纬线上，贴回球面就是「黑白相间、接缝错开」的真球排布。
+export const ballTexture = (() => {
+  const width = 128;
+  const height = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  // 底色不纯白：太白的球在斜俯视的强光下会糊成一团
+  ctx.fillStyle = '#f2f2ea';
+  ctx.fillRect(0, 0, width, height);
+
+  // 一点脏迹与明暗斑，转起来才有细节
+  const rand = seededRandom(23);
+  for (let i = 0; i < 240; i++) {
+    ctx.fillStyle = rand() > 0.55 ? 'rgba(198, 198, 188, 0.5)' : 'rgba(255, 255, 255, 0.85)';
+    ctx.fillRect(Math.floor(rand() * width), Math.floor(rand() * height), 2, 2);
+  }
+
+  // 球面上的五边形画到平面贴图上会被横向压扁，按 1/sin(纬度) 反向拉宽补回来
+  const pentagon = (cx, cy, radius, latSin) => {
+    const rx = Math.min(width * 0.2, radius / Math.max(latSin, 0.3));
+    const ry = radius;
+    for (const dx of [-width, 0, width]) {
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i / 5) * Math.PI * 2;
+        const x = cx + dx + Math.cos(a) * rx;
+        const y = cy + Math.sin(a) * ry;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+  };
+
+  // 深色块带一点点蓝，和纯黑比更耐看；先铺一圈浅灰缝线，再填深色块
+  const rings = [
+    { v: 0.2, offset: 0.1 },
+    { v: 0.5, offset: 0.0 },
+    { v: 0.8, offset: 0.1 },
+  ];
+  for (const ring of rings) {
+    const cy = ring.v * height;
+    const latSin = Math.sin(ring.v * Math.PI);
+    for (let i = 0; i < 5; i++) {
+      const cx = ((i / 5 + ring.offset) % 1) * width;
+      ctx.fillStyle = 'rgba(180, 182, 178, 0.55)';
+      pentagon(cx, cy, 9.6, latSin);
+    }
+  }
+  ctx.fillStyle = '#1a1c22';
+  for (const ring of rings) {
+    const cy = ring.v * height;
+    const latSin = Math.sin(ring.v * Math.PI);
+    for (let i = 0; i < 5; i++) {
+      const cx = ((i / 5 + ring.offset) % 1) * width;
+      pentagon(cx, cy, 8.2, latSin);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+})();
 
 export const netTexture = pixelTexture(16, (ctx, size) => {
   ctx.clearRect(0, 0, size, size);

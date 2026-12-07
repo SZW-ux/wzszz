@@ -17,6 +17,8 @@ const CHARGE_SEGMENT_STEP = 0.5;
 const CHARGE_OFFSET_X = 1.95;
 
 const materialCache = new Map();
+// 足球滚动用的临时轴，避免每帧新建 Vector3
+const _rollAxis = new THREE.Vector3();
 
 function material(color, variant = 'solid') {
   const key = `${color}|${variant}`;
@@ -1158,7 +1160,7 @@ export class Ball {
     this.protectOrigin = new THREE.Vector2();
 
     this.mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.15, 1.15, 1.15),
+      new THREE.SphereGeometry(this.radius * 2, 24, 16),
       new THREE.MeshLambertMaterial({ map: ballTexture })
     );
     this.mesh.position.set(0, this.y, 0);
@@ -1260,8 +1262,12 @@ export class Ball {
     this.constrainNet();
 
     this.mesh.position.set(this.pos.x, this.y, this.pos.y);
-    this.mesh.rotation.x += this.vel.y * dt * 0.9;
-    this.mesh.rotation.z -= this.vel.x * dt * 0.9;
+    // 滚动：绕「垂直于行进方向」的水平轴转，转过的弧长等于走过的距离
+    const rollSpeed = this.vel.length();
+    if (rollSpeed > 0.02) {
+      _rollAxis.set(this.vel.y, 0, -this.vel.x).normalize();
+      this.mesh.rotateOnWorldAxis(_rollAxis, (rollSpeed * dt) / this.radius);
+    }
 
     const height = Math.max(0, this.y - 0.5);
     this.shadow.position.set(this.pos.x, 0.02, this.pos.y);
