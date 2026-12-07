@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyGrassShader } from './shaders.js';
 import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
 export const FIELD = {
@@ -153,7 +154,7 @@ export function createWorld(scene) {
   pitch.needsUpdate = true;
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(hw * 2, hl * 2),
-    new THREE.MeshLambertMaterial({ map: pitch })
+    applyGrassShader(new THREE.MeshLambertMaterial({ map: pitch }))
   );
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);

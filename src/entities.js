@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { partTexture, headTextures, ballTexture } from './textures.js';
 import { FIELD } from './world.js';
+import { applyToonShader, addOutline } from './shaders.js';
 
 const SHOE = 0x1d1f26;
 // 足球半径：球员肩高约 1.7，直径 0.6 大约是半个身宽，看着比人小一圈
@@ -25,7 +26,7 @@ const _rollAxis = new THREE.Vector3();
 function material(color, variant = 'solid') {
   const key = `${color}|${variant}`;
   if (!materialCache.has(key)) {
-    materialCache.set(key, new THREE.MeshLambertMaterial({ map: partTexture(color, variant) }));
+    materialCache.set(key, applyToonShader(new THREE.MeshLambertMaterial({ map: partTexture(color, variant) })));
   }
   return materialCache.get(key);
 }
@@ -33,6 +34,7 @@ function material(color, variant = 'solid') {
 function addBox(parent, w, h, d, mat, x = 0, y = 0, z = 0) {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
   mesh.position.set(x, y, z);
+  addOutline(mesh);
   parent.add(mesh);
   return mesh;
 }
@@ -52,14 +54,14 @@ function headMaterials(look) {
   const key = `head|${look.skin}|${look.hair}|${look.style}`;
   if (!materialCache.has(key)) {
     const tex = headTextures(look.skin, look.hair, look.style);
-    const side = new THREE.MeshLambertMaterial({ map: tex.side });
+    const side = applyToonShader(new THREE.MeshLambertMaterial({ map: tex.side }));
     materialCache.set(key, [
       side,
       side,
-      new THREE.MeshLambertMaterial({ map: tex.top }),
+      applyToonShader(new THREE.MeshLambertMaterial({ map: tex.top })),
       material(look.skin, 'skin'),
-      new THREE.MeshLambertMaterial({ map: tex.back }),
-      new THREE.MeshLambertMaterial({ map: tex.front }),
+      applyToonShader(new THREE.MeshLambertMaterial({ map: tex.back })),
+      applyToonShader(new THREE.MeshLambertMaterial({ map: tex.front })),
     ]);
   }
   return materialCache.get(key);
@@ -132,6 +134,7 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
 
   // 大头：正面（模型 -z）只有一张脸，两侧是耳廓、后面是后脑勺、顶面是发旋
   const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 1.0), headMaterials(look));
+  addOutline(head, 1.045);
   head.position.set(0, 2.3, 0);
   group.add(head);
 
@@ -1298,8 +1301,9 @@ export class Ball {
 
     this.mesh = new THREE.Mesh(
       new THREE.SphereGeometry(this.radius * 2, 24, 16),
-      new THREE.MeshLambertMaterial({ map: ballTexture })
+      applyToonShader(new THREE.MeshLambertMaterial({ map: ballTexture }), 0xffffff, 0.42)
     );
+    addOutline(this.mesh, 1.07);
     this.mesh.position.set(0, this.y, 0);
     scene.add(this.mesh);
 

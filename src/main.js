@@ -4,6 +4,7 @@ import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
 import { updateAI, kickBall, resetAI, startTackle, separate } from './ai.js';
 import { initAudio, sfx, toggleMute } from './audio.js';
+import { updateShaderTime } from './shaders.js';
 
 const app = document.getElementById('app');
 const hud = document.getElementById('hud');
@@ -1320,6 +1321,7 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
+  updateShaderTime(elapsed);
 
   // 镜头轻微跟随球，形成斜俯视摇摄；击球/进球时叠加像素震动
   const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.13, -1.6, 1.6);
