@@ -230,6 +230,8 @@ export class Player {
     // 同一次铲球只吹一次犯规，冷却防止多人叠在一起时连续鸣哨
     this.foulCooldown = 0;
     this.calling = false;
+    // 无球跑位计划：一次前插/套边/回撤会持续 1~2 秒，不是每帧在几个点之间抖动
+    this.runPlan = null;
     this.dribbling = false;
     this.hasBall = false;
     // 门将状态：飞扑、抱球、出手冷却

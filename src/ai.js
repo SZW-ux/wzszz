@@ -221,11 +221,16 @@ function findPassTarget(player, team, allPlayers, dir) {
     if (lane < 1.1 || openness < 1.4) continue;
     const ahead = (mate.pos.y - player.pos.y) * dir;
     const forwardRun = mate.vel.y * dir; // 队友朝对方球门前插
+    // 正在执行前插跑位的队友，哪怕刚启动速度还没起来，也值得提前把球送到他跑动线路上
+    const intoSpace =
+      mate.runPlan && mate.runPlan.carrier === player &&
+      (mate.runPlan.target.y - player.pos.y) * dir > 4;
     let score =
       lane * 1.25 +          // 传球线路净空最重要
       openness * 1.3 +       // 接球人身边有空间，接完能转身
       ahead * 1.15 +         // 向前推进的价值
       Math.min(forwardRun, 5) * 0.4 + // 正在前插的队友值得给
+      (intoSpace ? 2.4 : 0) +
       (mate.calling ? (mate.isHuman ? 6 : 2.5) : 0) -
       distance * 0.16 -
       (ahead < -3 ? 2 : 0);
@@ -552,48 +557,184 @@ function planCarrier(player, team, allPlayers, ball) {
   setIntent(player, 'dribble', clamp(escapeX * 0.8, -FIELD.halfWidth + 2, FIELD.halfWidth - 2), goalZ, 0.72);
 }
 
-function planSupport(player, team, allPlayers, carrier, dir) {
-  // 先站住自己的阵型位置，再在不脱离位置太多的前提下找接应点
-  const shape = formationTarget(team, player, carrier);
-  const sideSign = player.index % 2 === 0 ? -1 : 1;
-  // 接应深度跟着阵型槽位走：后腰少插上，前腰/边锋可以顶到更深的位置
-  const depth = player.slot ? player.slot.support : player.role === 'ST' ? 6 : player.role === 'MF' ? 4 : 2;
-  const candidates = [
-    [shape.x, shape.z],
-    [shape.x + sideSign * 5, shape.z + dir * depth],
-    [shape.x - sideSign * 5, shape.z + dir * depth],
-    [carrier.pos.x + sideSign * 6, carrier.pos.y + dir * (depth + 2)],
-    [shape.x, shape.z - dir * 4],
-  ];
+// 无球跑位：一次跑位持续 1~2.5 秒，球员真的加速冲向一个点，
+// 而不是每 0.3 秒在几个接应点之间来回挪。职责由阵型槽位的 run 决定。
+const AI_PLAN_STEP = 0.3;
 
-  let best = candidates[0];
+function runSide(player, shape) {
+  return Math.sign(player.home.x || shape.x) || (player.index % 2 === 0 ? -1 : 1);
+}
+
+// 越位线在「进攻方向」上的坐标：倒数第二名防守球员，forward 越大越靠前
+function offsideLineForward(allPlayers, team, dir) {
+  const defenders = allPlayers.filter((p) => p.team !== team).map((p) => p.pos.y * dir).sort((a, b) => a - b);
+  return defenders.length >= 2 ? defenders[defenders.length - 2] : null;
+}
+
+// 前插类跑位限制在持球人身前一段距离，避免跑过头或倒回来
+function frontZ(rawZ, carrier, dir) {
+  const ahead = clamp((rawZ - carrier.pos.y) * dir, 2, 24);
+  return clamp(carrier.pos.y + dir * ahead, -FIELD.halfLength + 3, FIELD.halfLength - 3);
+}
+
+function runTarget(kind, player, team, allPlayers, carrier, dir, shape) {
+  const side = runSide(player, shape);
+  const limitX = FIELD.halfWidth - 3;
+  let x = shape.x;
+  let z = shape.z;
+  let scale = 0.68;
+  let duration = 1.5;
+
+  if (kind === 'hold') {
+    // 中卫留守，只做小范围找空档，不跟着球满场跑
+    x = shape.x + side * 2.2;
+    z = shape.z + dir * 1.5;
+    scale = 0.62;
+    duration = 1.3;
+  } else if (kind === 'drop') {
+    // 回撤接应：退到持球人身后/侧面，给短传留线路
+    x = shape.x * 0.55 + carrier.pos.x * 0.45;
+    z = shape.z - dir * 7;
+    scale = 0.72;
+    duration = 1.6;
+  } else if (kind === 'wide') {
+    // 拉开宽度：把边路腾出来，也让自己处在无人区
+    x = side * Math.min(Math.abs(shape.x) + 8, limitX);
+    z = shape.z + dir * 4;
+    scale = 0.8;
+    duration = 1.8;
+  } else if (kind === 'overlap') {
+    // 边后卫/翼卫沿边线套到持球人身前
+    x = side * limitX;
+    z = carrier.pos.y + dir * 11;
+    scale = 0.98;
+    duration = 2.2;
+  } else if (kind === 'late') {
+    // 中场后排插上：不抢眼前这一脚，冲到持球人身前的第二落点
+    x = shape.x * 0.45 + carrier.pos.x * 0.25;
+    z = carrier.pos.y + dir * 10;
+    scale = 0.94;
+    duration = 2.0;
+  } else if (kind === 'thread') {
+    // 前腰找防线之间最宽的缝钻进去
+    const foes = allPlayers
+      .filter((p) => p.team !== team && !p.isGoalkeeper && (p.pos.y - carrier.pos.y) * dir > -3)
+      .sort((a, b) => a.pos.x - b.pos.x);
+    let gapX = shape.x;
+    let widest = -1;
+    for (let i = 0; i < foes.length - 1; i++) {
+      const gap = foes[i + 1].pos.x - foes[i].pos.x;
+      if (gap > widest && gap < 22) {
+        widest = gap;
+        gapX = (foes[i].pos.x + foes[i + 1].pos.x) / 2;
+      }
+    }
+    x = clamp(gapX, -limitX, limitX);
+    z = carrier.pos.y + dir * 14;
+    scale = 0.98;
+    duration = 2.2;
+  } else if (kind === 'channel') {
+    // 前锋斜插防线身后：贴着越位线跑，等出球瞬间再越过
+    const line = offsideLineForward(allPlayers, team, dir);
+    const ahead = line === null ? 16 : clamp(line - carrier.pos.y * dir + 2, 5, 22);
+    x = clamp(shape.x * 0.55 + side * 2, -limitX, limitX);
+    z = carrier.pos.y + dir * ahead;
+    scale = 1;
+    duration = 2.5;
+  } else if (kind === 'cut') {
+    // 边锋内切：从边路斜着往中路和禁区前跑
+    x = shape.x * 0.28 + carrier.pos.x * 0.22;
+    z = carrier.pos.y + dir * 12;
+    scale = 0.92;
+    duration = 2.1;
+  }
+
+  x = clamp(x, -limitX, limitX);
+  // 留守/回撤只小幅调整，前插允许离阵型位远一点，但不能整队跟着球跑
+  const maxRoam = kind === 'hold' ? 4 : kind === 'drop' ? 10 : kind === 'wide' ? 12 : 20;
+  const dx = x - shape.x;
+  const dz = z - shape.z;
+  const roam = Math.hypot(dx, dz);
+  if (roam > maxRoam) {
+    x = shape.x + (dx / roam) * maxRoam;
+    z = shape.z + (dz / roam) * maxRoam;
+  }
+  if (kind === 'overlap' || kind === 'late' || kind === 'thread' || kind === 'channel' || kind === 'cut') {
+    z = frontZ(z, carrier, dir);
+  }
+  z = clamp(z, -FIELD.halfLength + 3, FIELD.halfLength - 3);
+
+  // 反越位：目标点越位就把落点拉回越位线后一步，避免队友传出越位球
+  if (isOffsidePosition({ pos: new THREE.Vector2(x, z), team }, team, allPlayers, dir, carrier)) {
+    const line = offsideLineForward(allPlayers, team, dir);
+    if (line !== null) z = clamp((line - 1.2) * dir, -FIELD.halfLength + 3, FIELD.halfLength - 3);
+  }
+  return { x, z, scale, duration };
+}
+
+// 按跑位职责各生成一个候选点，挑最值得跑的那一个：空档、传球线路、推进价值优先
+function chooseRun(player, team, allPlayers, carrier, dir, shape) {
+  const slot = player.slot;
+  const kinds = slot && slot.run && slot.run.length
+    ? slot.run
+    : player.role === 'DF' ? ['hold', 'overlap']
+      : player.role === 'MF' ? ['drop', 'late', 'wide'] : ['channel', 'cut', 'drop'];
+  let best = null;
   let bestScore = -Infinity;
-  candidates.forEach(([x, z], index) => {
-    const point = { x, y: z };
-    const openness = Math.min(nearestOpponentDistance(point, allPlayers, team), 9);
+  for (const kind of kinds) {
+    const p = runTarget(kind, player, team, allPlayers, carrier, dir, shape);
+    const point = { x: p.x, y: p.z };
+    const openness = Math.min(nearestOpponentDistance(point, allPlayers, team), 8);
     const lane = Math.min(laneScore(carrier.pos, point, allPlayers, team), 6);
     let crowd = 0;
     for (const mate of allPlayers) {
       if (mate.team !== team || mate === player) continue;
-      crowd += Math.max(0, 4.5 - dist(mate.pos, point)) * 0.7;
+      crowd += Math.max(0, 5 - dist(mate.pos, point)) * 0.6;
     }
-    const zonePenalty = Math.hypot(x - shape.x, z - shape.z) * 0.35;
-    const score = openness * 0.9 + lane * 0.7 - crowd - zonePenalty - index * 0.4;
+    const ahead = (p.z - carrier.pos.y) * dir;
+    const roam = Math.hypot(p.x - shape.x, p.z - shape.z);
+    const roamWeight = kind === 'hold' ? 0.3 : kind === 'drop' || kind === 'wide' ? 0.2 : 0.08;
+    // 球推进到对方半场才鼓励前插；本方后场更多是回撤和拉开
+    const phase = carrier.pos.y * dir > 2 ? 2.2 : carrier.pos.y * dir > -10 ? 0.8 : -1.2;
+    const forwardValue = ahead > 0 ? Math.min(ahead, 18) * 0.24 + phase : -1.5;
+    const score =
+      openness * 0.9 + lane * 0.8 + forwardValue +
+      (kind === 'channel' || kind === 'thread' ? 1.1 : 0) -
+      crowd - roam * roamWeight + Math.random() * 1.4;
     if (score > bestScore) {
       bestScore = score;
-      best = [x, z];
+      best = { kind, target: new THREE.Vector2(p.x, p.z), scale: p.scale, duration: p.duration, timer: p.duration };
     }
-  });
-
-  const bestX = clamp(best[0], -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
-  const bestZ = clamp(best[1], -FIELD.halfLength + 3, FIELD.halfLength - 3);
-  const openness = nearestOpponentDistance({ x: bestX, y: bestZ }, allPlayers, team);
-  const carrierDistance = dist(carrier.pos, { x: bestX, y: bestZ });
-  player.calling = openness > 5 && carrierDistance > 6 && carrierDistance < 22 && (bestZ - carrier.pos.y) * dir > 1;
-  setIntent(player, 'support', bestX, bestZ, 0.66);
+  }
+  return best;
 }
 
-function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarrier) {
+function planSupport(player, team, allPlayers, carrier, dir) {
+  // 换持球人时旧跑位作废；否则坚持跑完这一次，不会每 0.3 秒换方向
+  if (player.runPlan && player.runPlan.carrier !== carrier) player.runPlan = null;
+  if (!player.runPlan) {
+    const shape = formationTarget(team, player, carrier);
+    player.runPlan = chooseRun(player, team, allPlayers, carrier, dir, shape);
+    if (player.runPlan) player.runPlan.carrier = carrier;
+  }
+  const plan = player.runPlan;
+  if (!plan) return;
+
+  const target = plan.target;
+  const openness = nearestOpponentDistance(target, allPlayers, team);
+  const lane = laneScore(carrier.pos, target, allPlayers, team);
+  const carrierDistance = dist(carrier.pos, target);
+  const ahead = (target.y - carrier.pos.y) * dir;
+  // 跑出空档的队友举手要球，持球 AI 会把传球优先给他
+  player.calling =
+    plan.kind !== 'hold' &&
+    openness > 4.2 && lane > 1.6 &&
+    carrierDistance > 5 && carrierDistance < 26 &&
+    ahead > -3;
+  setIntent(player, plan.kind, target.x, target.y, plan.scale);
+}
+
+function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarrier, chasers) {
   // 门将把球抱在手里时不去贴抢：碰不到球，也免得全队围在门前
   const keeperHolding = !!ball.holder && ball.holder.isGoalkeeper;
   if (isChaser && !keeperHolding) {
@@ -629,6 +770,29 @@ function planDefense(player, team, allPlayers, ball, dir, isChaser, opponentCarr
     const z = clamp(mark.pos.y + (ownGoalZ - mark.pos.y) * 0.16, -FIELD.halfLength + 3, FIELD.halfLength - 3);
     setIntent(player, 'mark', x, z, 0.7);
     return;
+  }
+
+  // 队友上抢时，就近补到他身后，而不是所有人都钉在自己的阵型点上
+  if (!isChaser && chasers && chasers.size && player.role !== 'ST') {
+    let cover = null;
+    let coverDistance = Infinity;
+    for (const chaser of chasers) {
+      if (chaser === player) continue;
+      const d = dist(player.pos, chaser.pos);
+      if (d < coverDistance && d < 18) {
+        coverDistance = d;
+        cover = chaser;
+      }
+    }
+    if (cover) {
+      const x = clamp(cover.pos.x * 0.65 + shape.x * 0.35, -FIELD.halfWidth + 2, FIELD.halfWidth - 2);
+      const z = clamp(cover.pos.y + (ownGoalZ - cover.pos.y) * 0.22, -FIELD.halfLength + 3, FIELD.halfLength - 3);
+      // 补位不能把整条防线拉散，离自己区域太远就留守
+      if (Math.hypot(x - shape.x, z - shape.z) < 9) {
+        setIntent(player, 'cover', x, z, 0.74);
+        return;
+      }
+    }
   }
 
   setIntent(player, 'shape', shape.x, shape.z, 0.68);
@@ -685,6 +849,15 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
 
   const chasers = teamCarrier ? new Set() : chooseChasers(teamPlayers, allPlayers, ball, team);
 
+  // 跑位计时：防守期间也会过期，攻守转换后重新选一次跑位
+  for (const player of teamPlayers) {
+    if (!player.runPlan) continue;
+    player.runPlan.timer -= AI_PLAN_STEP;
+    if (player.runPlan.timer <= 0 || (teamCarrier && player.runPlan.carrier !== teamCarrier)) {
+      player.runPlan = null;
+    }
+  }
+
   for (const player of teamPlayers) {
     // 门将每帧单独决策，不跟着 0.3 秒的队形节奏走，否则射门来了还在发呆
     if (player.isGoalkeeper) continue;
@@ -693,7 +866,7 @@ function planTeam(team, teamPlayers, allPlayers, ball) {
     } else if (teamCarrier) {
       planSupport(player, team, allPlayers, teamCarrier, dir);
     } else {
-      planDefense(player, team, allPlayers, ball, dir, chasers.has(player), opponentCarrier);
+      planDefense(player, team, allPlayers, ball, dir, chasers.has(player), opponentCarrier, chasers);
     }
   }
 }
@@ -802,7 +975,7 @@ export function updateAI(players, ball, dt) {
     if (planTimers[team] <= 0) {
       const squad = players.filter((player) => player.team === team && !player.isHuman);
       planTeam(team, squad, players, planningBall);
-      planTimers[team] = 0.3;
+      planTimers[team] = AI_PLAN_STEP;
     }
   }
 

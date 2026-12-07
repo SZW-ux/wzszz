@@ -403,6 +403,8 @@ function resetMatch() {
     player.tackleCooldown = 0;
     player.foulCooldown = 0;
     player.calling = false;
+    player.runPlan = null;
+    player.aiPlan = null;
     player.dribbling = false;
     player.hasBall = false;
     player.kickFlash.visible = false;
@@ -1461,6 +1463,9 @@ function beginRestart(type, team, x, z) {
     player.pendingKick = null;
     player.charge.active = false;
     player.holdingBall = false;
+    // 哨响后取消正在进行的跑位，否则定位球摆好人还在往前冲
+    player.runPlan = null;
+    player.aiPlan = null;
     // 哨响后停掉所有正在进行的铲球，免得定位球摆好还有人滑出去
     player.tackleTimer = 0;
     player.foulCooldown = Math.max(player.foulCooldown, 0.5);
