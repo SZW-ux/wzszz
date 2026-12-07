@@ -183,19 +183,34 @@ function laneScore(from, to, allPlayers, team) {
   return min === Infinity ? 12 : min;
 }
 
+// 传球选人：按「这次传球值不值」打分，挑最合适的那个队友。
+// 权重围绕真实足球的决策：线路安全 > 接球空间 > 推进价值 > 跑位配合。
 function findPassTarget(player, team, allPlayers, dir) {
+  const goalZ = dir * FIELD.halfLength;
   let best = null;
   let bestScore = -Infinity;
   for (const mate of allPlayers) {
     if (mate.team !== team || mate === player || mate.isGoalkeeper) continue;
     const distance = dist(player.pos, mate.pos);
     if (distance < 4 || distance > 24) continue;
-    const ahead = (mate.pos.y - player.pos.y) * dir;
-    const openness = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 8);
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
-    const callBonus = mate.calling ? (mate.isHuman ? 10 : 4) : 0;
-    // 更偏向安全、开阔的短传，允许回做组织
-    const score = ahead * 0.8 + openness * 1.1 + lane * 0.9 + callBonus - distance * 0.14 - (ahead < -3 ? 1.2 : 0);
+    const openness = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 8);
+    // 被盯死或者传球线被堵死，不是合适的接球人
+    if (lane < 1.1 || openness < 1.4) continue;
+    const ahead = (mate.pos.y - player.pos.y) * dir;
+    const forwardRun = mate.vel.y * dir; // 队友朝对方球门前插
+    let score =
+      lane * 1.25 +          // 传球线路净空最重要
+      openness * 1.3 +       // 接球人身边有空间，接完能转身
+      ahead * 1.15 +         // 向前推进的价值
+      Math.min(forwardRun, 5) * 0.4 + // 正在前插的队友值得给
+      (mate.calling ? (mate.isHuman ? 6 : 2.5) : 0) -
+      distance * 0.16 -
+      (ahead < -3 ? 2 : 0);
+    // 接球后直接进射门范围，额外加分
+    if (ahead > 0 && Math.abs(mate.pos.y - goalZ) < 16.5) score += 2.2;
+    // 长传失误率更高，超过 18 米开始扣分
+    if (distance > 18) score -= (distance - 18) * 0.8;
     if (score > bestScore) {
       bestScore = score;
       best = mate;
@@ -204,8 +219,8 @@ function findPassTarget(player, team, allPlayers, dir) {
   return best;
 }
 
-// 门将出球选人：安全/开阔打底，叠随机扰动并压低上一位接球人，
-// 让每次开球换一个队友，避免总朝同一方向扔。
+// 门将出球选人：给短传和长传各打一个「出球价值」分，比较后决定怎么开。
+// 不再靠随机数选人，也不再随机决定手抛还是大脚——完全看场上谁最合适。
 function chooseKeeperOutlet(player, team, allPlayers, dir, short) {
   let best = null;
   let bestScore = -Infinity;
@@ -216,16 +231,26 @@ function chooseKeeperOutlet(player, team, allPlayers, dir, short) {
     const open = Math.min(nearestOpponentDistance(mate.pos, allPlayers, team), 9);
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
     const ahead = (mate.pos.y - player.pos.y) * dir;
+    const forwardRun = mate.vel.y * dir;
     const call = mate.calling ? (mate.isHuman ? 2 : 1) : 0;
-    // 短传优先安全开阔；大脚要找真正靠前的队友，否则近处后卫被大脚轰过去会飞过头
-    let score = short
-      ? open * 1.0 + lane * 1.1 + call * 2 - d * 0.12 + Math.min(ahead, 12) * 0.25
-      : Math.min(ahead, 26) * 0.8 + open * 0.7 + lane * 0.4 - d * 0.02 + (ahead < 8 ? -4 : 0);
-    score += Math.random() * 3.4;
-    if (mate === player.lastOutlet) score -= 5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = { mate, d, open, lane };
+    let value;
+    if (short) {
+      // 近处被盯死或线路被挡就不硬塞
+      if (lane < 1.2 || open < 2.4) continue;
+      value = open * 1.3 + lane * 1.4 + Math.min(forwardRun, 5) * 0.4
+        + Math.min(ahead, 12) * 0.3 + call * 2 - d * 0.1;
+    } else {
+      // 大脚只找真正靠前、有空档的队友，近处后卫被轰过去会飞过头
+      if (ahead < 8) continue;
+      value = Math.min(ahead, 26) * 0.85 + open * 0.9
+        + Math.min(forwardRun, 6) * 0.3 - d * 0.02;
+    }
+    // 只留极小抖动模拟人类判断误差；上一位接球人轻微降权，避免总找同一人
+    value += Math.random() * 0.6;
+    if (mate === player.lastOutlet) value -= 2.5;
+    if (value > bestScore) {
+      bestScore = value;
+      best = { mate, d, open, lane, value };
     }
   }
   return best;
@@ -256,13 +281,15 @@ function planGoalkeeper(player, team, allPlayers, ball) {
       return;
     }
     const shortOut = chooseKeeperOutlet(player, team, allPlayers, dir, true);
-    // 队友被盯死、传球线被挡住就不硬塞，改大脚找另一名队友
-    // 五人制场地小，传球线净空常只有 1~2 米，门槛别卡太死，否则门将永远只会大脚
-    const canThrow = !!shortOut && shortOut.d < 22 && shortOut.lane > 1.2 && shortOut.open > 2.4;
-    // 约三分之一主动改大脚找前场，避免总在手抛给两个后卫之间来回
-    const wantLong = Math.random() < 0.34;
-    const useThrow = canThrow && !wantLong;
-    const pick = useThrow ? shortOut : chooseKeeperOutlet(player, team, allPlayers, dir, false);
+    const longOut = chooseKeeperOutlet(player, team, allPlayers, dir, false);
+    // 短传是否可用（净空门槛已在 chooseKeeperOutlet 里卡过）
+    const canThrow = !!shortOut && shortOut.d < 22;
+    const underPressure = nearestOpponentDistance(player.pos, allPlayers, team) < 3.6;
+    // 前场明显更优才大脚，不靠随机数决定出球方式
+    const longBetter = !!longOut && (!canThrow || longOut.value > shortOut.value + 4.5);
+    // 被逼抢时优先大脚解围；没有大脚目标就依然手抛，不胡乱踢
+    const useThrow = canThrow && (!underPressure || !longOut) && !longBetter;
+    const pick = useThrow ? shortOut : (longOut || shortOut);
     if (pick) {
       const mate = pick.mate;
       player.lastOutlet = mate;
