@@ -27,26 +27,36 @@ const scene = new THREE.Scene();
 // 露天球场：晴朗天空作为背景，和 world.js 里的雾用同一个颜色
 scene.background = new THREE.Color(0x9fc6e8);
 
-// FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧
-const VIEW_SIZE = 56;
+// FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧。
+// 默认镜头跟随你控制的球员；按 C 切回能看完整球场的战术视角。
+const VIEW_SIZE = 56;          // 全场视角的画面高度
+const FOLLOW_VIEW_SIZE = 32;   // 跟随视角的画面高度，球员周围一块区域
 const CAM_ELEVATION = THREE.MathUtils.degToRad(44);
 const CAM_DISTANCE = 140;
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
+let cameraMode = 'full';       // 开始/结算界面先看全场，开赛后切回跟随
+let viewSize = VIEW_SIZE;
+let targetView = VIEW_SIZE;
 
-// 窗口越窄，镜头越要退远，保证整条球场 + 两侧球门始终在画面里
-function updateFrustum() {
+// 刷新目标视野：窄屏时适当拉远，横向别窄到看不清队友
+function refreshViewTarget() {
   const aspect = window.innerWidth / window.innerHeight;
-  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 6) / aspect;
-  const view = Math.max(VIEW_SIZE, needView);
-  const halfWidth = (view * aspect) / 2;
+  targetView = cameraMode === 'follow'
+    ? Math.max(FOLLOW_VIEW_SIZE, 28 / aspect)
+    : Math.max(VIEW_SIZE, (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 6) / aspect);
+}
+function applyFrustum(view) {
+  const halfWidth = (view * (window.innerWidth / window.innerHeight)) / 2;
   camera.left = -halfWidth;
   camera.right = halfWidth;
   camera.top = view / 2;
   camera.bottom = -view / 2;
   camera.updateProjectionMatrix();
 }
-updateFrustum();
+refreshViewTarget();
+viewSize = targetView;
+applyFrustum(viewSize);
 
 const camBase = new THREE.Vector3(
   Math.cos(CAM_ELEVATION) * CAM_DISTANCE,
@@ -223,7 +233,7 @@ let keeperHoldTime = 0;
 let keeperHoldOwner = null;
 const clock = new THREE.Clock();
 
-// 镜头：轻微跟随 + 击球/进球时的屏幕震动
+// 镜头：注视点跟随 + 击球/进球时的屏幕震动
 let shakeTime = 0;
 let shakeStrength = 0;
 let followX = 0;
@@ -451,8 +461,10 @@ function resetMatch() {
   halftimeTimer = 0;
   updateScoreboard();
   shakeTime = 0;
-  followX = 0;
-  followZ = 0;
+  cameraMode = 'follow';
+  refreshViewTarget();
+  followX = human.pos.x;
+  followZ = human.pos.y;
   state = 'playing';
   startScreen.classList.add('hidden');
   resultScreen.classList.add('hidden');
@@ -561,6 +573,8 @@ function endHalf() {
   sfx('whistle');
   if (matchState.half === 1) {
     state = 'halftime';
+    cameraMode = 'full';
+    refreshViewTarget();
     halftimeTimer = HALFTIME_REALTIME_SECONDS;
     if (goalTextEl) {
       goalTextEl.innerHTML = 'HALFTIME<span class="goal-sub">中场休息 · 双方交换场地</span>';
@@ -584,12 +598,18 @@ function beginSecondHalf() {
   sfx('whistle');
   const secondKickoff = matchState.firstKickoff === 'red' ? 'blue' : 'red';
   beginRestart('kickoff', secondKickoff, 0, 0);
+  cameraMode = 'follow';
+  refreshViewTarget();
+  followX = human.pos.x;
+  followZ = human.pos.y;
   state = 'playing';
   showToast('下半场开始 · 双方交换场地', 2200);
 }
 
 function endMatch() {
   state = 'finished';
+  cameraMode = 'full';
+  refreshViewTarget();
   resetCharge();
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
@@ -1854,12 +1874,24 @@ function animate() {
   updateShaderTime(elapsed);
   updateStadium(elapsed);
 
-  // 镜头轻微跟随球，形成斜俯视摇摄；击球/进球时叠加像素震动
-  const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.13, -1.6, 1.6);
-  const targetFollowX = THREE.MathUtils.clamp(ball.pos.x * 0.12, -1.6, 1.6);
-  const followLerp = Math.min(1, dt * 2.2);
-  followZ += (targetFollowZ - followZ) * followLerp;
+  // 镜头注视点跟随当前控制的球员；球飞远时略微朝球偏一点，传球后还看得到落点
+  let targetFollowX = 0;
+  let targetFollowZ = 0;
+  if (cameraMode === 'follow' && human) {
+    const dx = ball.pos.x - human.pos.x;
+    const dz = ball.pos.y - human.pos.y;
+    const ballDist = Math.hypot(dx, dz);
+    const lead = ballDist > 12 ? Math.min(0.32, (ballDist - 12) / 60) : 0;
+    targetFollowX = human.pos.x + THREE.MathUtils.clamp(dx * lead, -10, 10);
+    targetFollowZ = human.pos.y + THREE.MathUtils.clamp(dz * lead, -10, 10);
+  }
+  const followLerp = Math.min(1, dt * 3.4);
   followX += (targetFollowX - followX) * followLerp;
+  followZ += (targetFollowZ - followZ) * followLerp;
+
+  // 切换视角时平滑缩放，不会突然跳一下
+  viewSize += (targetView - viewSize) * Math.min(1, dt * 5);
+  applyFrustum(viewSize);
 
   let shakeX = 0;
   let shakeY = 0;
@@ -1872,16 +1904,21 @@ function animate() {
     shakeZ = (Math.random() - 0.5) * amount;
     if (shakeTime <= 0) shakeStrength = 0;
   }
-  // 下半场易边：镜头绕场心转 180°，画面上两队交换球门，玩家操作方向在 updateHuman 里同步镜像
+  // 下半场易边：相机绕注视点转到场地另一侧，画面上两队交换球门，
+  // 玩家操作方向在 updateHuman 里同步镜像。注视点始终对准跟随目标，不会拍到场外。
   camera.position.set(
-    sideSign * (camBase.x + followX) + shakeX,
+    sideSign * camBase.x + followX + shakeX,
     camBase.y + shakeY,
-    sideSign * (camBase.z + followZ) + shakeZ
+    sideSign * camBase.z + followZ + shakeZ
   );
-  // 易边后相机到了场地的另一侧，必须重新看向场心，否则会朝场外拍出黑屏
-  camera.lookAt(0, 0, 0);
+  camera.lookAt(followX, 0, followZ);
 
   if (state === 'playing') {
+    if (input.consume('KeyC')) {
+      cameraMode = cameraMode === 'follow' ? 'full' : 'follow';
+      refreshViewTarget();
+      showToast(cameraMode === 'follow' ? '跟随视角 · 按 C 看全场' : '全场视角 · 按 C 跟随球员', 1500);
+    }
     if (input.consume('KeyM')) {
       showToast(toggleMute() ? '静音' : '音效开启', 900);
     }
@@ -2056,7 +2093,8 @@ function animate() {
 }
 
 window.addEventListener('resize', () => {
-  updateFrustum();
+  refreshViewTarget();
+  applyFrustum(viewSize);
   resizeRenderer();
 });
 
