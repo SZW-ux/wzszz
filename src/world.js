@@ -2,21 +2,21 @@ import * as THREE from 'three';
 import { applyGrassShader } from './shaders.js';
 import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
-// 11 人制场地：按标准 105×68 的比例缩放，保留街机可玩性
+// 标准 11 人制场地：105×68 米，球门 7.32×2.44 米
 export const FIELD = {
-  halfWidth: 27,        // 宽 54
-  halfLength: 42,       // 长 84（长宽比约 1.55，接近标准 105/68）
-  goalHalfWidth: 3.6,   // 球门宽 7.2
-  goalDepth: 2.4,
-  goalHeight: 2.6,
-  penaltyDepth: 13,     // 罚球区深
-  penaltyHalfWidth: 16, // 罚球区半宽
-  goalAreaDepth: 4.5,   // 球门区深
-  goalAreaHalfWidth: 8, // 球门区半宽
-  penaltySpot: 8.5,     // 点球点距球门线
-  centerRadius: 7,      // 中圈半径
-  cornerRadius: 0.85,   // 角球弧半径
-  arcRadius: 7,         // 罚球弧半径
+  halfWidth: 34,         // 宽 68
+  halfLength: 52.5,      // 长 105
+  goalHalfWidth: 3.66,   // 球门宽 7.32
+  goalDepth: 2.2,
+  goalHeight: 2.44,
+  penaltyDepth: 16.5,    // 罚球区深 16.5
+  penaltyHalfWidth: 20.16, // 罚球区半宽 20.16
+  goalAreaDepth: 5.5,    // 球门区深 5.5
+  goalAreaHalfWidth: 9.16, // 球门区半宽 9.16
+  penaltySpot: 11,       // 点球点距球门线 11
+  centerRadius: 9.15,    // 中圈半径 9.15
+  cornerRadius: 1,       // 角球弧半径 1
+  arcRadius: 9.15,       // 罚球弧半径 9.15
 };
 
 function box(width, height, depth, color, x, y, z, materialOptions = {}) {

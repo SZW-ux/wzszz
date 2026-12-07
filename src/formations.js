@@ -169,16 +169,23 @@ export function randomFormationId() {
 
 // 把一套阵型换算成某支球队的世界坐标槽位。
 // 红队本方球门在 +z，蓝队本方球门在 -z；x 两侧保持一致，阵型本身左右对称。
+// 阵型数据最初按 54×84 的缩放场地写成米数，这里按标准 105×68 场地等比换算，
+// 保证宽度、纵深和前压幅度在真实场地上的相对关系不变。
+const REF_HALF_WIDTH = 27;
+const REF_HALF_LENGTH = 42;
+
 export function buildFormation(team, id) {
   const formation = formationById(id);
   const sign = team === 'red' ? 1 : -1;
+  const scaleX = FIELD.halfWidth / REF_HALF_WIDTH;
+  const scaleD = FIELD.halfLength / REF_HALF_LENGTH;
   return formation.slots.map((slot) => ({
-    x: slot.x,
-    z: sign * (FIELD.halfLength - slot.d),
+    x: slot.x * scaleX,
+    z: sign * (FIELD.halfLength - slot.d * scaleD),
     role: slot.role,
     label: slot.label,
-    push: slot.push ?? defaultPush(slot.role),
-    support: slot.support ?? defaultSupport(slot.role),
+    push: (slot.push ?? defaultPush(slot.role)) * scaleD,
+    support: (slot.support ?? defaultSupport(slot.role)) * scaleD,
     run: slot.run ?? defaultRun(slot.role),
   }));
 }

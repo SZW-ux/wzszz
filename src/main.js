@@ -216,7 +216,7 @@ let offsideWatch = null;
 let restartKickAt = -1;
 // 任意球防守距离：按 105×68 缩到本场地比例，现实 9.15 米约等于这里 7.5 米。
 // 犯规、越位、门将持球违例都按这个距离退防，并让最近两人排人墙。
-const FREE_KICK_DISTANCE = 7.5;
+const FREE_KICK_DISTANCE = 9.15;
 // 门将持球计时：11 人制规则，门将持球超过 6 秒判违例
 const KEEPER_HOLD_LIMIT = 6;
 let keeperHoldTime = 0;
