@@ -7,13 +7,19 @@ const SHOE = 0x1d1f26;
 // 足球半径：球员肩高约 1.7，直径 0.6 大约是半个身宽，看着比人小一圈
 export const BALL_RADIUS = 0.3;
 
-// 每个球员一套外观，肤色发型错开，场上 10 个人不会像同一个模子刻出来的
+// 每名球员一套外观：肤色、发色、发型、体型全错开，斜俯视下也能一眼认出谁是谁
 const LOOKS = [
-  { skin: 0xf2c79a, hair: 0x241a12, style: 'bowl' },
-  { skin: 0xd9a273, hair: 0x1a120a, style: 'crop' },
-  { skin: 0xf7d3ae, hair: 0x3a2412, style: 'part' },
-  { skin: 0xc98b5a, hair: 0x15110d, style: 'buzz' },
-  { skin: 0xe9bd92, hair: 0x2c1c0e, style: 'curly' },
+  { skin: 0xf2c79a, hair: 0x241a12, style: 'bowl', build: 1.02 },
+  { skin: 0xd9a273, hair: 0xb9863c, style: 'crop', build: 0.95 },
+  { skin: 0xf7d3ae, hair: 0x14100c, style: 'part', build: 1.06 },
+  { skin: 0xc98b5a, hair: 0xb5431e, style: 'buzz', build: 0.98 },
+  { skin: 0xe9bd92, hair: 0xe6d6a8, style: 'curly', build: 1.04 },
+  { skin: 0x8d5524, hair: 0x120f0c, style: 'fade', build: 0.96 },
+  { skin: 0xf1c27d, hair: 0x6b4226, style: 'long', build: 1.08 },
+  { skin: 0xffdbac, hair: 0xdcdcdc, style: 'mohawk', build: 0.93 },
+  { skin: 0xb07c52, hair: 0x312217, style: 'pony', build: 1.0 },
+  { skin: 0xecd0a8, hair: 0x8a5324, style: 'wave', build: 0.97 },
+  { skin: 0xdeb887, hair: 0x1a120a, style: 'buzz', build: 1.05 },
 ];
 const CHARGE_SEGMENTS = 8;
 const CHARGE_SEGMENT_STEP = 0.5;
@@ -23,12 +29,20 @@ const materialCache = new Map();
 // 足球滚动用的临时轴，避免每帧新建 Vector3
 const _rollAxis = new THREE.Vector3();
 
-function material(color, variant = 'solid') {
-  const key = `${color}|${variant}`;
+function material(color, variant = 'solid', number = null) {
+  const key = `${color}|${variant}|${number === null ? '' : number}`;
   if (!materialCache.has(key)) {
-    materialCache.set(key, applyToonShader(new THREE.MeshLambertMaterial({ map: partTexture(color, variant) })));
+    materialCache.set(key, applyToonShader(new THREE.MeshLambertMaterial({ map: partTexture(color, variant, number) })));
   }
   return materialCache.get(key);
+}
+
+// 给方块体的一面数组换上带号码的材质：BoxGeometry 面序 +x/-x/+y/-y/+z/-z。
+// 斜俯视能看到球衣正面和 +x 侧面，所以这两面都印号；顶面保持纯色。
+function jerseyMaterials(shirt, variant, number) {
+  const plain = material(shirt, variant);
+  const numbered = material(shirt, variant, number);
+  return [numbered, numbered, plain, plain, numbered, numbered];
 }
 
 function addBox(parent, w, h, d, mat, x = 0, y = 0, z = 0) {
@@ -67,7 +81,7 @@ function headMaterials(look) {
   return materialCache.get(key);
 }
 
-function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
+function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0], number = 1, isCaptain = false) {
   const skin = look.skin;
   const hair = look.hair;
   const group = new THREE.Group();
@@ -106,17 +120,22 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
   addBox(group, 0.88, 0.42, 0.72, material(shorts), 0, 1.0, 0);
 
   const shirtVariant = isGoalkeeper ? 'keeper' : 'band';
-  addBox(group, 0.96, 0.64, 0.74, material(shirt, shirtVariant), 0, 1.52, 0);
+  // 每人一个号码，正面和两侧都印上；斜俯视下总有一面朝向镜头
+  addBox(group, 0.96, 0.64, 0.74, jerseyMaterials(shirt, shirtVariant, number), 0, 1.52, 0);
   addBox(group, 0.98, 0.1, 0.76, material(shirt), 0, 1.24, 0);
 
   // 手臂：肩关节 → 上臂（短袖）→ 肘关节 → 前臂（露出的皮肤）
   const upperArmH = 0.34;
   const foreArmH = 0.3;
-  const buildArm = (x) => {
+  const buildArm = (x, captain = false) => {
     const shoulder = new THREE.Group();
     shoulder.position.set(x, 1.78, 0);
     group.add(shoulder);
     addBox(shoulder, 0.26, upperArmH, 0.26, material(shirt, 'sleeve'), 0, -upperArmH / 2, 0);
+    if (captain) {
+      // 队长袖标：左袖一道亮黄，一眼认出场上核心
+      addBox(shoulder, 0.28, 0.09, 0.28, material(0xffd54a), 0, -upperArmH * 0.55, 0);
+    }
     const elbow = new THREE.Group();
     elbow.position.set(0, -upperArmH, 0);
     shoulder.add(elbow);
@@ -126,7 +145,7 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
     }
     return { shoulder, elbow };
   };
-  const leftArm = buildArm(-0.6);
+  const leftArm = buildArm(-0.6, isCaptain);
   const rightArm = buildArm(0.6);
   // 肩头短袖，避免手臂从球衣里"长"出来
   addBox(group, 0.3, 0.34, 0.46, material(shirt, shirtVariant), -0.53, 1.7, 0);
@@ -154,8 +173,9 @@ function buildPlayerMesh(team, isGoalkeeper, look = LOOKS[0]) {
   shoulderBand.position.set(0, 1.7, 0);
   group.add(shoulderBand);
 
-  // 整体放大一点，让像素小人在场上更醒目
-  group.scale.setScalar(1.1);
+  // 体型微调：有人高大有人精瘦，宽度变化比高度小，避免看起来像变形
+  const bodyWidth = 0.96 + (look.build - 1) * 0.5;
+  group.scale.set(1.1 * bodyWidth, 1.1 * look.build, 1.1 * bodyWidth);
 
   return {
     group,
@@ -221,10 +241,13 @@ export class Player {
     this.pendingKick = null;
     this.scene = scene;
 
-    // 每名球员一套外观；两队错开取色，同队内也不重样
-    this.look = LOOKS[(index + (team === 'blue' ? 2 : 0)) % LOOKS.length];
+    // 每名球员一套外观；两队错开取色，同队 11 人各不相同
+    this.look = LOOKS[(index + (team === 'blue' ? 3 : 0)) % LOOKS.length];
+    // 门将穿 1 号，其余按位置编号；每队队长戴袖标
+    this.number = isGoalkeeper ? 1 : index + 1;
+    const isCaptain = index === 0 && !isGoalkeeper;
 
-    const parts = buildPlayerMesh(team, isGoalkeeper, this.look);
+    const parts = buildPlayerMesh(team, isGoalkeeper, this.look, this.number, isCaptain);
     this.mesh = parts.group;
     this.mesh.rotation.order = 'YXZ';
     this.leftLeg = parts.leftLeg;

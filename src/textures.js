@@ -35,12 +35,52 @@ export function adjustColor(hex, amount) {
 
 const partCache = new Map();
 
+// 5x7 像素数字字模：球衣号码用，保持和整体像素风一致
+const PIXEL_DIGITS = {
+  0: ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
+  1: ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
+  2: ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
+  3: ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
+  4: ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
+  5: ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
+  6: ['00110', '01000', '10000', '11110', '10001', '10001', '01110'],
+  7: ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
+  8: ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
+  9: ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
+};
+
+// 在 32px 贴图正中画一个带暗底的号码，远看也能把球员一个个认出来
+function drawNumber(ctx, size, number) {
+  const digits = String(number).split('');
+  const scale = digits.length > 1 ? 2 : 4;
+  const gw = 5;
+  const gh = 7;
+  const gap = scale;
+  const totalW = digits.length * gw * scale + (digits.length - 1) * gap;
+  const startX = (size - totalW) / 2;
+  const startY = (size - gh * scale) / 2;
+  // 不透明深色底板把球衣白横条截断，号码才不会被同色的条纹糊掉
+  ctx.fillStyle = 'rgba(10, 12, 18, 0.94)';
+  ctx.fillRect(startX - 2, startY - 2, totalW + 4, gh * scale + 4);
+  ctx.fillStyle = 'rgba(255, 255, 250, 0.98)';
+  digits.forEach((digit, i) => {
+    const rows = PIXEL_DIGITS[digit] || PIXEL_DIGITS[0];
+    const ox = startX + i * (gw * scale + gap);
+    rows.forEach((row, ry) => {
+      for (let rx = 0; rx < gw; rx += 1) {
+        if (row[rx] === '1') ctx.fillRect(ox + rx * scale, startY + ry * scale, scale, scale);
+      }
+    });
+  });
+}
+
 /**
  * 角色/道具用的像素色块贴图：一圈深色描边 + 顶部高光 + 底部暗边。
  * 32px 精度，贴到方块上仍然是清晰的像素块，但细节比 16px 版本多一倍。
+ * number 传入时在正中画球衣号码，每个球员因此有自己的号码。
  */
-export function partTexture(color, variant = 'solid') {
-  const key = `${color}|${variant}`;
+export function partTexture(color, variant = 'solid', number = null) {
+  const key = `${color}|${variant}|${number === null ? '' : number}`;
   if (partCache.has(key)) return partCache.get(key);
 
   const texture = pixelTexture(32, (ctx, size) => {
@@ -78,6 +118,8 @@ export function partTexture(color, variant = 'solid') {
       ctx.fillStyle = adjustColor(0xf2c79a, -0.16);
       ctx.fillRect(border, size * 0.78, size - border * 2, size * 0.22 - border);
     }
+
+    if (number !== null) drawNumber(ctx, size, number);
   });
 
   partCache.set(key, texture);
@@ -93,6 +135,11 @@ const HEAD_STYLES = {
   part: { cap: 8, burn: 5, fringe: [2, 1, 0, 1, 2, 1, 0, 1, 1, 0, 1, 2, 1, 0, 1, 2] },
   buzz: { cap: 7, burn: 3, fringe: [0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0] },
   curly: { cap: 8, burn: 5, fringe: [1, 2, 1, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 3, 2, 1] },
+  fade: { cap: 6, burn: 2, fringe: [0, 0, 0, 0, 0, 0, 0, 0] },
+  long: { cap: 8, burn: 11, fringe: [2, 2, 2, 1, 1, 1, 2, 2] },
+  mohawk: { cap: 4, burn: 1, fringe: [0, 0, 2, 3, 3, 2, 0, 0] },
+  pony: { cap: 9, burn: 8, fringe: [2, 2, 1, 1, 1, 1, 2, 2] },
+  wave: { cap: 8, burn: 6, fringe: [1, 2, 2, 1, 1, 2, 2, 1] },
 };
 
 function styleOf(style) {
