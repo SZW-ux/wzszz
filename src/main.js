@@ -242,9 +242,11 @@ function triggerFlash() {
 }
 
 const CHARGE_KEYS = { KeyJ: 'pass', KeyK: 'shoot', Space: 'shoot', KeyU: 'loftpass', KeyI: 'loftshot' };
-const CHARGE_MAX = 1.1;
+const CHARGE_MAX = 0.95;
 let chargeKey = null;
 let chargeTime = 0;
+// 无球时按住 J 要球：球到脚下后不能因为「手一直没松」自动蓄满一脚
+let callChargeKey = null;
 
 // 蓄力时把人脚下的 3D 蓄力条点亮
 function applyChargeVisual(active, progress, type) {
@@ -284,6 +286,8 @@ function setControlled(player, aim = null) {
   else human.aim.set(0, human.team === 'red' ? -1 : 1);
   humanCallTimer = 0;
   human.calling = false;
+  // 换人时对方角色可能还按着 J，别让新接手的球员立刻误蓄力
+  callChargeKey = input.isDown('KeyJ') ? 'KeyJ' : null;
   resetCharge();
 }
 
@@ -298,8 +302,10 @@ function autoSelectCarrier() {
 function switchPlayer(step) {
   const squad = players.filter((player) => player.team === 'red' && !player.isGoalkeeper);
   if (squad.length === 0) return;
-  const current = squad.indexOf(human);
-  const next = squad[(current + step + squad.length) % squad.length];
+  // 按离球远近排序：第一下 Tab 直接给最接近球的人，再按依次轮转
+  const ordered = squad.slice().sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
+  const current = ordered.indexOf(human);
+  const next = current < 0 ? ordered[0] : ordered[(current + step + ordered.length) % ordered.length];
   if (next === human) return;
   setControlled(next);
   const roleNames = { ST: '前锋', MF: '中场', DF: '后卫', GK: '门将' };
@@ -613,22 +619,45 @@ function aimDirection() {
   return aim.normalize();
 }
 
-// 传球对象：只从移动方向正前方的扇形里挑，越正对、越近越优先
-function pickPassTarget(aim, maxDist = 30) {
+// 传球对象：在瞄准方向的扇形里，综合「顺不顺脚、能不能向前、线路有没有人、接球人空不空」来选
+function pickPassTarget(aim, maxDist = 34) {
   let best = null;
-  let bestScore = Infinity;
+  let bestScore = -Infinity;
+  const goalDir = human.team === 'red' ? -1 : 1;
   for (const mate of players) {
-    if (mate.team !== 'red' || mate === human) continue;
+    if (mate.team !== human.team || mate === human) continue;
     const dx = mate.pos.x - human.pos.x;
     const dz = mate.pos.y - human.pos.y;
     const dist = Math.hypot(dx, dz);
-    if (dist < 1.4 || dist > maxDist) continue;
+    if (dist < 1.6 || dist > maxDist) continue;
     const cos = (dx * aim.x + dz * aim.y) / dist;
-    if (cos < 0.26) continue; // 超过约 ±75° 的不算「前方」
-    let score = dist * (1.5 - cos);
-    if (mate.calling) score *= 0.6; // 要球的队友优先给他
-    if (mate.isGoalkeeper) score *= 1.8; // 尽量不往回传给门将
-    if (score < bestScore) {
+    if (cos < 0.08) continue; // 背后的一律不算
+
+    // 传球线路上有多少防守球员挡着
+    let blocked = 0;
+    let pressure = 0;
+    for (const opp of players) {
+      if (opp.team === human.team) continue;
+      const along = ((opp.pos.x - human.pos.x) * dx + (opp.pos.y - human.pos.y) * dz) / (dist * dist);
+      if (along > 0.08 && along < 0.98) {
+        const gap = Math.hypot(opp.pos.x - (human.pos.x + dx * along), opp.pos.y - (human.pos.y + dz * along));
+        if (gap < 2) blocked += 2 - gap;
+      }
+      const cover = mate.pos.distanceTo(opp.pos);
+      if (cover < 4.5) pressure += 4.5 - cover;
+    }
+    const forward = Math.max(-6, Math.min(12, dz * goalDir));
+    const run = Math.max(0, Math.min(6, mate.vel.y * goalDir));
+    const score =
+      cos * 11 +
+      forward * 0.45 +
+      run * 0.55 +
+      (mate.calling ? 4 : 0) -
+      dist * 0.24 -
+      blocked * 1.4 -
+      pressure * 0.75 -
+      (mate.isGoalkeeper ? 5 : 0);
+    if (score > bestScore) {
       bestScore = score;
       best = mate;
     }
@@ -658,7 +687,7 @@ function releaseKick(key, duration) {
   const action = CHARGE_KEYS[key];
   if (!action) return;
 
-  const p = THREE.MathUtils.clamp((duration - 0.05) / CHARGE_MAX, 0, 1);
+  const p = THREE.MathUtils.clamp((duration - 0.03) / CHARGE_MAX, 0, 1);
   const percent = Math.round(p * 100);
 
   // 界外球是手抛：球举在头顶，双手从脑后甩出
@@ -700,25 +729,25 @@ function releaseKick(key, duration) {
       kickBall(ball, human.pos.x, human.pos.y, human.pos.x + aim.x * reach, human.pos.y + aim.y * reach, power, 'red', human, 'pass');
       showToast(`向前直塞 ${percent}%`, 700);
     }
-    human.kickCooldown = 0.4 + p * 0.25;
+    human.kickCooldown = 0.28 + p * 0.22;
   } else if (action === 'loftpass') {
     const mate = pickPassTarget(aim, 36);
     const reach = 13 + p * 16;
     const targetX = mate ? mate.pos.x + mate.vel.x * 0.5 : human.pos.x + aim.x * reach;
     const targetZ = mate ? mate.pos.y + mate.vel.y * 0.5 : human.pos.y + aim.y * reach;
     kickBall(ball, human.pos.x, human.pos.y, targetX, targetZ, 20 + p * 30, 'red', human, 'pass', 0.9);
-    human.kickCooldown = 0.55 + p * 0.25;
+    human.kickCooldown = 0.42 + p * 0.22;
     showToast(`高空挑传 ${percent}%`, 850);
   } else if (action === 'shoot') {
     const dir = shotDirection();
     kickBall(ball, human.pos.x, human.pos.y, human.pos.x + dir.x * 46, human.pos.y + dir.y * 46, 40 + p * 44, 'red', human, 'shoot');
-    human.kickCooldown = 0.7 + p * 0.35;
+    human.kickCooldown = 0.5 + p * 0.3;
     addShake(0.18 + p * 0.22, 0.2);
     showToast(`射门 ${percent}%`, 700);
   } else if (action === 'loftshot') {
     const dir = shotDirection();
     kickBall(ball, human.pos.x, human.pos.y, human.pos.x + dir.x * 46, human.pos.y + dir.y * 46, 30 + p * 40, 'red', human, 'shoot', 0.7);
-    human.kickCooldown = 0.8 + p * 0.35;
+    human.kickCooldown = 0.6 + p * 0.3;
     addShake(0.16 + p * 0.2, 0.2);
     showToast(`挑射 ${percent}%`, 850);
   }
@@ -857,6 +886,11 @@ function updateCharge(dt, canCharge) {
   for (const key of Object.keys(CHARGE_KEYS)) {
     const duration = input.consumeRelease(key);
     if (duration <= 0) continue;
+    // 这一按是「要球」，松手只取消标记，不出脚
+    if (key === callChargeKey) {
+      callChargeKey = null;
+      continue;
+    }
     if (!canCharge) continue;
     if (chargeKey === key) {
       releaseKick(key, Math.max(chargeTime, duration));
@@ -872,6 +906,7 @@ function updateCharge(dt, canCharge) {
 
   if (!chargeKey && canCharge) {
     for (const key of Object.keys(CHARGE_KEYS)) {
+      if (key === callChargeKey) continue;
       if (input.isDown(key)) {
         chargeKey = key;
         chargeTime = 0;
@@ -959,26 +994,40 @@ function updateHuman(dt) {
     if (startTackle(human, targetX, targetZ)) showToast('铲球！', 600);
   }
 
-  const nearBall = human.pos.distanceTo(ball.pos) < 2.3;
+  const nearBall = human.pos.distanceTo(ball.pos) < 2.5;
   const groundBall = ball.y < 1.6;
-  // 带球：把球稳稳护在脚前，随移动方向滚动（定位球未开出时不能带球）
-  if (nearBall && groundBall && !ball.frozen && human.kickCooldown <= 0 && human.tackleTimer <= 0 && ball.vel.length() < 20) {
+  // 带球：球顺着脚走，而不是每个瞬间闪现到速度正前方。
+  // 低速时贴脚、冲刺时稍微推远；转向时球划一小段弧，停下来也会被轻轻收回脚边。
+  if (nearBall && groundBall && !ball.frozen && human.kickCooldown <= 0 && human.tackleTimer <= 0 && ball.vel.length() < 22) {
     const speed = human.vel.length();
-    if (speed > 1) {
-      ball.pos.x = human.pos.x + (human.vel.x / speed) * 1.35;
-      ball.pos.y = human.pos.y + (human.vel.y / speed) * 1.35;
-      ball.vel.set(human.vel.x * 0.96, human.vel.y * 0.96);
-      ball.y = ball.radius;
-      ball.vy = 0;
-      ball.lastTouchTeam = 'red';
-      ball.lastTouchPlayer = human;
-      human.dribbling = true;
+    const controlDir = human.aim.clone();
+    if (speed > 0.8) {
+      controlDir.lerp(new THREE.Vector2(human.vel.x / speed, human.vel.y / speed), 0.72).normalize();
     }
+    const reach = 1.12 + THREE.MathUtils.clamp(speed * 0.035, 0, 0.4);
+    const targetX = human.pos.x + controlDir.x * reach;
+    const targetY = human.pos.y + controlDir.y * reach;
+    const follow = Math.min(1, dt * 13);
+    ball.pos.x += (targetX - ball.pos.x) * follow;
+    ball.pos.y += (targetY - ball.pos.y) * follow;
+    // 除了跟着人跑，再加一点回正力：急转或急停后球不会脱脚滚走
+    ball.vel.set(
+      human.vel.x * 0.9 + (targetX - ball.pos.x) * 5.5,
+      human.vel.y * 0.9 + (targetY - ball.pos.y) * 5.5
+    );
+    // 回正力再大也不能把球从脚下“弹”出去，否则下一帧就会脱控
+    if (ball.vel.length() > 20) ball.vel.setLength(20);
+    ball.y = ball.radius;
+    ball.vy = 0;
+    ball.lastTouchTeam = 'red';
+    ball.lastTouchPlayer = human;
+    human.dribbling = true;
   }
   if (nearBall && groundBall) human.dribbling = true;
   if (!nearBall && input.consume('KeyJ')) {
     humanCallTimer = 1.4;
     human.calling = true;
+    callChargeKey = 'KeyJ';
     showToast('要球！', 700);
   }
   if (nearBall && human.calling) {

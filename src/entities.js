@@ -679,17 +679,20 @@ export class Player {
       }
     }
 
-    // 贴地瞄准箭头：只在玩家蓄力时出现，指向当前移动方向
-    this.aimArrow.visible = this.isHuman && this.charge.active && this.aim.lengthSq() > 0.001;
+    // 贴地瞄准箭头：带球时淡色常驻，提前看清出球方向；蓄力时高亮并随力量伸长
+    this.aimArrow.visible =
+      this.isHuman && this.aim.lengthSq() > 0.001 && (this.charge.active || this.dribbling);
     if (this.aimArrow.visible) {
+      const charging = this.charge.active;
       const progress = THREE.MathUtils.clamp(this.charge.progress, 0, 1);
       this.aimArrow.position.set(this.pos.x, 0.08, this.pos.y);
       this.aimArrow.rotation.y = Math.atan2(-this.aim.x, -this.aim.y);
       // 力量越大，箭头探得越远
-      this.aimArrow.scale.set(1, 1, 0.86 + progress * 0.26);
-      this.aimArrowMaterial.opacity = 0.5 + progress * 0.35;
-      const arrowColor =
-        this.charge.type === 'shoot'
+      this.aimArrow.scale.set(1, 1, charging ? 0.86 + progress * 0.26 : 0.72);
+      this.aimArrowMaterial.opacity = charging ? 0.5 + progress * 0.35 : 0.24;
+      const arrowColor = !charging
+        ? 0xbfe9ff
+        : this.charge.type === 'shoot'
           ? progress > 0.85 ? 0xff5b4d : 0xffa63d
           : this.charge.type === 'pass'
             ? 0x8fd8ff
