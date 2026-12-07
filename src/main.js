@@ -7,6 +7,8 @@ import { initAudio, sfx, toggleMute } from './audio.js';
 
 const app = document.getElementById('app');
 const hud = document.getElementById('hud');
+const staminaEl = document.getElementById('stamina');
+const staminaFill = document.getElementById('stamina-fill');
 const toastEl = document.getElementById('toast');
 const flashEl = document.getElementById('flash');
 const startScreen = document.getElementById('start-screen');
@@ -122,6 +124,10 @@ let elapsed = 0;
 let toastTimer = 0;
 let humanCallTimer = 0;
 let restartState = null;
+// 门将持球计时：5 人制规则，门将持球超过 4 秒判违例
+const KEEPER_HOLD_LIMIT = 4;
+let keeperHoldTime = 0;
+let keeperHoldOwner = null;
 const clock = new THREE.Clock();
 
 // 镜头：轻微跟随 + 击球/进球时的屏幕震动
@@ -230,6 +236,10 @@ function resetMatch() {
     player.diveCooldown = 0;
     player.releaseTimer = 0;
     player.catchCooldown = 0;
+    player.keeperHold = 0;
+    player.holdRing.visible = false;
+    player.stamina = 1;
+    player.sprinting = false;
     player.aim.set(0, player.team === 'red' ? -1 : 1);
     player.aimArrow.visible = false;
     player.emote = null;
@@ -238,6 +248,8 @@ function resetMatch() {
   resetCharge();
   input.clearReleases();
   restartState = null;
+  keeperHoldTime = 0;
+  keeperHoldOwner = null;
   winnerIsOwnGoal = false;
   ogPlayer = null;
   shakeTime = 0;
@@ -248,7 +260,8 @@ function resetMatch() {
   resultScreen.classList.add('hidden');
   hud.classList.remove('hidden');
   sfx('whistle');
-  showToast('开球！先进球者获胜', 1800);
+  // 真正的开球：双方退回本方半场、对手退出中圈，由红队把球开出
+  beginRestart('kickoff', 'red', 0, 0);
 }
 
 // 进球瞬间：先停一拍慢慢庆祝，再弹结算面板
@@ -475,6 +488,16 @@ function takeRestart(action, p, percent) {
     power = action === 'pass' ? 26 + p * 18 : 36 + p * 30;
     loft = action === 'pass' ? 0.3 + p * 0.2 : 0.78 + p * 0.18;
     type2 = action === 'pass' ? 'pass' : lofted ? 'pass' : 'shoot';
+  } else if (type === 'kickoff') {
+    // 开球：力度不用大，贴着地面把球交给队友
+    power = 26 + p * 24;
+    loft = 0.06 + p * 0.18;
+    type2 = 'pass';
+  } else if (type === 'freekick') {
+    // 任意球：短传或直接吊向门前
+    power = 28 + p * 30;
+    loft = 0.12 + p * 0.3;
+    type2 = 'pass';
   } else {
     // 界外球：五人制是脚踢界外球，用传球动作把球扫进场，不是手抛
     power = 30 + p * 30;
@@ -488,7 +511,7 @@ function takeRestart(action, p, percent) {
   human.kickCooldown = Math.max(human.kickCooldown, 0.45);
   restartState = null;
   resetCharge();
-  showToast(`${type === 'corner' ? '角球' : '界外球'}开出 ${percent}%`, 800);
+  showToast(`${restartLabel(type)}开出 ${percent}%`, 800);
 }
 
 function updateCharge(dt, canCharge) {
@@ -548,6 +571,12 @@ function updateHuman(dt) {
   let mx = (input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0);
   let mz = (input.isDown('KeyA') ? 1 : 0) - (input.isDown('KeyD') ? 1 : 0);
   const length = Math.hypot(mx, mz);
+
+  // 体力：冲刺时掉，走路/站着回。见底之后就加不了速，只能按普通速度跑
+  const wantsSprint = (input.isDown('ShiftLeft') || input.isDown('ShiftRight')) && !human.holdingBall;
+  human.sprinting = wantsSprint && length > 0 && human.stamina > 0.02;
+  if (human.sprinting) human.stamina = Math.max(0, human.stamina - 0.11 * dt);
+  else human.stamina = Math.min(1, human.stamina + 0.18 * dt);
   if (length > 0) {
     mx /= length;
     mz /= length;
@@ -566,10 +595,21 @@ function updateHuman(dt) {
     return;
   }
 
-  const sprint = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
-  const speed = human.speed * (sprint ? 1.3 : 1);
+  // 冲刺加成跟着剩余体力走：满体力 +30%，体力见底掉回普通速度
+  const sprintBoost = human.sprinting ? 0.3 * Math.min(1, human.stamina * 3.2) : 0;
+  const speed = human.speed * (1 + sprintBoost);
   const desired = new THREE.Vector2(mx * speed, mz * speed);
-  human.vel.lerp(desired, Math.min(1, dt * 9));
+  // 加速度受限：起步要先蹬地，急停也要滑半步，不能再瞬间满速/瞬间刹住
+  const maxStep = (length > 0 ? human.accel : human.accel * 1.7) * dt;
+  const dvx = desired.x - human.vel.x;
+  const dvz = desired.y - human.vel.y;
+  const dv = Math.hypot(dvx, dvz);
+  if (dv > maxStep) {
+    human.vel.x += (dvx / dv) * maxStep;
+    human.vel.y += (dvz / dv) * maxStep;
+  } else {
+    human.vel.copy(desired);
+  }
 
   if (input.consume('KeyL') && human.tackleCooldown <= 0) {
     const opponents = players.filter((player) => player.team === 'blue');
@@ -715,6 +755,7 @@ function handleBallContact() {
 function keeperCatch(keeper, animType = 'catch') {
   keeper.holdingBall = true;
   keeper.holdTimer = 0;
+  keeper.keeperHold = 0;
   keeper.releaseTimer = 0.9 + Math.random() * 0.5;
   keeper.kickCooldown = 0.6;
   keeper.playAnimation(animType, animType === 'smother' ? 0.5 : 0.45, Math.sign(keeper.pos.x - ball.pos.x) || 1);
@@ -890,6 +931,48 @@ function restartAim(type, team, x, z) {
   return new THREE.Vector2(dx, dz).normalize();
 }
 
+// 开球站位：开球者站在球后，其余人全部回到本方半场，并退出中圈
+function setupKickoff(team) {
+  const ownSign = team === 'red' ? 1 : -1;
+  const squad = players.filter((player) => player.team === team && !player.isGoalkeeper);
+  squad.sort((a, b) => (b.role === 'ST' ? 1 : 0) - (a.role === 'ST' ? 1 : 0));
+  const taker = squad[0];
+  const circle = 4.8;
+
+  for (const player of players) {
+    if (player === taker) {
+      player.setPosition(0, ownSign * 1.45);
+      player.facing.set(0, -ownSign);
+      player.yaw = Math.atan2(-player.facing.x, -player.facing.y);
+      player.aim.set(0, -ownSign);
+      continue;
+    }
+    const half = player.team === 'red' ? 1 : -1;
+    // 站在对方半场的（比如开局就压上的前锋）先退回本方半场
+    let z = player.pos.y;
+    if (z * half < 0) z = -z;
+    if (Math.abs(z) < 2.2) z = half * 2.2;
+    let x = player.pos.x;
+    if (Math.hypot(x, z) < circle) {
+      const side = x === 0 ? (player.index % 2 === 0 ? -1 : 1) : Math.sign(x);
+      x = side * Math.sqrt(Math.max(1, circle * circle - z * z));
+    }
+    player.setPosition(x, z);
+    // 全部面向对方球门，开球瞬间不会有人背对球场
+    player.facing.set(0, -half);
+    player.yaw = Math.atan2(-player.facing.x, -player.facing.y);
+  }
+  return taker;
+}
+
+function restartLabel(type) {
+  if (type === 'corner') return '角球';
+  if (type === 'throwin') return '界外球';
+  if (type === 'freekick') return '任意球';
+  if (type === 'kickoff') return '开球';
+  return '定位球';
+}
+
 function beginRestart(type, team, x, z) {
   resetCharge();
   input.clearReleases();
@@ -905,6 +988,31 @@ function beginRestart(type, team, x, z) {
   ball.vel.set(0, 0);
   ball.vy = 0;
   ball.y = ball.radius;
+
+  // 开球：摆好中圈站位，球定在中点，等开球方把球传出去
+  if (type === 'kickoff') {
+    const taker = setupKickoff(team);
+    ball.pos.set(0, 0);
+    ball.mesh.position.set(0, ball.y, 0);
+    ball.lastTouchTeam = team;
+    ball.lastTouchPlayer = taker || null;
+    ball.frozen = true;
+    const aim = new THREE.Vector2(0, team === 'red' ? -1 : 1);
+    if (taker) {
+      taker.kickCooldown = 0;
+      taker.aim.copy(aim);
+      taker.facing.copy(aim);
+    }
+    if (team === 'red' && taker) {
+      setControlled(taker, aim);
+      restartState = { type, team, taker, timer: 0, wait: 0, playerTake: true };
+      showToast('红队开球 · 长按 J / K 开出，方向键调方向', 3200);
+    } else {
+      restartState = { type, team, taker, timer: 1.2, wait: 0, playerTake: false };
+      showToast('蓝队开球', 1400);
+    }
+    return;
+  }
 
   // 球门球：直接把球交到门将手里，红队由玩家手抛/开大脚，蓝队交给 AI
   if (type === 'goalkick') {
@@ -930,6 +1038,8 @@ function beginRestart(type, team, x, z) {
   ball.vy = 0;
   ball.lastTouchTeam = team;
   ball.mesh.position.set(x, ball.y, z);
+  // 任意球：防守方要退到 4.5 米外，不能站在球前面挡
+  if (type === 'freekick') pushOpponentsBack(team, x, z, 4.5);
 
   const candidates = players.filter((player) => player.team === team && !player.isGoalkeeper);
   candidates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
@@ -953,13 +1063,13 @@ function beginRestart(type, team, x, z) {
   ball.frozen = true;
   if (team === 'red' && taker) {
     setControlled(taker, aim);
-    restartState = { type, team, taker, timer: 0, playerTake: true };
+    restartState = { type, team, taker, timer: 0, wait: 0, playerTake: true };
     const hint =
       type === 'corner' ? '长按 J 短角球 / K 传中，方向键调落点' : '长按 J 短传 / K 长传，方向键调方向';
-    showToast(`红队${type === 'corner' ? '角球' : '界外球'} · ${hint}`, 3200);
+    showToast(`红队${restartLabel(type)} · ${hint}`, 3200);
   } else {
-    restartState = { type, team, taker, timer: 1.1 };
-    showToast(`${type === 'throwin' ? '界外球' : '角球'} · ${team === 'red' ? '红队' : '蓝队'}`, 1500);
+    restartState = { type, team, taker, timer: 1.1, wait: 0, playerTake: false };
+    showToast(`${restartLabel(type)} · ${team === 'red' ? '红队' : '蓝队'}`, 1500);
   }
 }
 
@@ -971,7 +1081,21 @@ function completeRestart() {
 
   const zSign = Math.sign(ball.pos.y) || (team === 'red' ? -1 : 1);
 
-  if (type === 'throwin') {
+  if (type === 'kickoff') {
+    // 开球往前传：找最靠前的队友，绝不往回踢
+    const dir = team === 'red' ? -1 : 1;
+    const mates = players.filter((player) => player.team === team && player !== taker && !player.isGoalkeeper);
+    mates.sort((a, b) => b.pos.y * dir - a.pos.y * dir);
+    const mate = mates[0];
+    kickBall(ball, 0, 0, mate ? mate.pos.x : 0, mate ? mate.pos.y : dir * 12, 26, team, taker, 'pass');
+  } else if (type === 'freekick') {
+    // 任意球：先交给附近没人盯的队友，战术犯规的球权不浪费
+    const mates = players.filter((player) => player.team === team && player !== taker);
+    mates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
+    const mate = mates[0];
+    if (mate) kickBall(ball, ball.pos.x, ball.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 34, team, taker, 'pass');
+    else kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 38, team, taker, 'shoot');
+  } else if (type === 'throwin') {
     const mates = players.filter((player) => player.team === team && player !== taker);
     mates.sort((a, b) => a.pos.distanceTo(taker.pos) - b.pos.distanceTo(taker.pos));
     const mate = mates[0];
@@ -983,6 +1107,110 @@ function completeRestart() {
     kickBall(ball, ball.pos.x, ball.pos.y, 0, zSign * (FIELD.halfLength - 11), 40, team, taker, 'pass', 0.8);
   } else {
     kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 44, team, taker, 'shoot');
+  }
+}
+
+// 门柱与横梁是实体：球打在框上「铛」一声弹回场内，而不是穿过去
+const POST_RADIUS = 0.19;
+let postCooldown = 0;
+let bounceCooldown = 0;
+
+// 二维扫掠：这一帧球从 (ax,ay) 走到 (bx,by)，有没有撞进圆心 (cx,cy)、半径 r 的范围。
+// 用线段最近点判断，高速球一帧跨过整根门柱也能算到碰撞。
+function sweptCircle(ax, ay, bx, by, cx, cy, r) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  const t = lenSq > 1e-8 ? THREE.MathUtils.clamp(((cx - ax) * dx + (cy - ay) * dy) / lenSq, 0, 1) : 0;
+  const px = ax + dx * t;
+  const py = ay + dy * t;
+  const dist = Math.hypot(px - cx, py - cy);
+  if (dist >= r) return null;
+  const nx = dist > 1e-4 ? (px - cx) / dist : 1;
+  const ny = dist > 1e-4 ? (py - cy) / dist : 0;
+  return { nx, ny, x: cx + nx * (r + 0.002), y: cy + ny * (r + 0.002) };
+}
+
+function handleGoalFrame(dt) {
+  if (postCooldown > 0) postCooldown -= dt;
+  if (ball.holder || ball.frozen) return;
+  if (ball.vel.length() < 4) return;
+  const min = ball.radius + POST_RADIUS;
+  const { halfLength: hl, goalHalfWidth: gw, goalHeight: gh } = FIELD;
+  // 只有整帧都在网窝深处才不再挡；高速球一帧就能从门前跨到网后，
+  // 只看终点会让门框判定被整个跳过，球直接被 checkBall 判成进球。
+  if (Math.abs(ball.pos.y) > hl + 1.6 && Math.abs(ball.prevPos.y) > hl + 1.6) return;
+  let hit = 0;
+
+  for (const zSign of [-1, 1]) {
+    const lineZ = zSign * hl;
+    if (Math.abs(ball.pos.y - lineZ) > 3.5 && Math.abs(ball.prevPos.y - lineZ) > 3.5) continue;
+
+    // 立柱：水平面 (x,z) 上的竖直圆柱
+    for (const xSign of [-1, 1]) {
+      const px = xSign * gw;
+      if (ball.y > gh + POST_RADIUS) break;
+      const c = sweptCircle(ball.prevPos.x, ball.prevPos.y, ball.pos.x, ball.pos.y, px, lineZ, min);
+      if (!c) continue;
+      ball.pos.x = c.x;
+      ball.pos.y = c.y;
+      const vn = ball.vel.x * c.nx + ball.vel.y * c.ny;
+      if (vn < 0) {
+        ball.vel.x -= 1.62 * vn * c.nx;
+        ball.vel.y -= 1.62 * vn * c.ny;
+        ball.vel.multiplyScalar(0.9);
+      }
+      hit = Math.max(hit, Math.abs(vn));
+    }
+
+    // 横梁：沿 x 轴的水平圆柱，在 (z, y) 平面上做扫掠判定。
+    // 高速球一帧能跨过整根横梁，只判断当前点会直接漏过去飞进球门，所以按线段最近点算。
+    if (Math.abs(ball.pos.x) < gw + POST_RADIUS) {
+      const az = ball.prevPos.y;
+      const ay = ball.prevY;
+      const bz = ball.pos.y;
+      const by = ball.y;
+      const dz = bz - az;
+      const dy = by - ay;
+      const lenSq = dz * dz + dy * dy;
+      const t = lenSq > 1e-8
+        ? THREE.MathUtils.clamp(((lineZ - az) * dz + (gh - ay) * dy) / lenSq, 0, 1)
+        : 0;
+      const cz = az + dz * t;
+      const cy = ay + dy * t;
+      if (Math.hypot(cz - lineZ, cy - gh) < min) {
+        // 用「速度主轴」选弹性面：水平飞来的从正面弹回，挑高的从上/下弹开
+        if (Math.abs(ball.vel.y) >= Math.abs(ball.vy)) {
+          const side = Math.sign(az - lineZ) || Math.sign(cz - lineZ) || 1;
+          const vn = ball.vel.y * side;
+          if (vn < 0) {
+            ball.vel.y = -ball.vel.y * 0.62;
+            ball.vel.multiplyScalar(0.96);
+            ball.vy *= 0.9;
+            hit = Math.max(hit, Math.abs(vn));
+          }
+          ball.pos.y = lineZ + side * min;
+        } else {
+          const side = Math.sign(ay - gh) || Math.sign(cy - gh) || 1;
+          const vn = ball.vy * side;
+          if (vn < 0) {
+            ball.vy = -ball.vy * 0.62;
+            ball.vel.multiplyScalar(0.96);
+            hit = Math.max(hit, Math.abs(vn));
+          }
+          ball.y = gh + side * min;
+        }
+      }
+    }
+  }
+
+  if (hit > 0) ball.mesh.position.set(ball.pos.x, ball.y, ball.pos.y);
+  if (hit > 4 && postCooldown <= 0) {
+    postCooldown = 0.16;
+    sfx('post');
+    ball.clearShield();
+    if (hit > 16) addShake(0.36, 0.24);
+    showToast('打中门框！', 650);
   }
 }
 
@@ -1062,10 +1290,48 @@ function animate() {
       owner.dribbling = true;
     }
     autoSelectCarrier();
+
+    // 门将 4 秒持球规则：超时判违例，球权交给对方，在门将位置开任意球
+    if (ball.holder && ball.holder.isGoalkeeper) {
+      const keeper = ball.holder;
+      if (keeper !== keeperHoldOwner) {
+        keeperHoldOwner = keeper;
+        keeperHoldTime = 0;
+        keeper.keeperHold = 0;
+      }
+      keeperHoldTime += dt;
+      keeper.keeperHold = keeperHoldTime;
+      if (keeperHoldTime >= KEEPER_HOLD_LIMIT) {
+        const otherTeam = keeper.team === 'red' ? 'blue' : 'red';
+        keeperHoldTime = 0;
+        keeperHoldOwner = null;
+        keeper.keeperHold = 0;
+        keeper.holdingBall = false;
+        keeper.holdRing.visible = false;
+        ball.holder = null;
+        sfx('whistle');
+        showToast('门将持球超过 4 秒 · 违例，对方前场任意球', 2200);
+        if (human === keeper) handOffKeeper();
+        beginRestart('freekick', otherTeam, keeper.pos.x, keeper.pos.y);
+      }
+    } else {
+      keeperHoldOwner = null;
+      keeperHoldTime = 0;
+    }
+
     // 玩家操控的定位球：等玩家开球；若控制权被切走，改由 AI 代开
     if (restartState && restartState.playerTake && restartState.taker !== human) {
       restartState.playerTake = false;
       restartState.timer = 0.9;
+    }
+    // 站着不开关球也不行：6.5 秒后自动开出，避免比赛卡死
+    if (restartState && restartState.playerTake) {
+      restartState.wait = (restartState.wait || 0) + dt;
+      if (restartState.wait > 6.5) {
+        restartState.playerTake = false;
+        restartState.timer = 0.4;
+        showToast('开球超时 · 自动开出', 900);
+      }
     }
     const restartPending = restartState && !restartState.playerTake;
     if (restartPending) {
@@ -1075,7 +1341,8 @@ function animate() {
     } else {
       if (input.consume('Tab')) switchPlayer(1);
       updateHuman(dt);
-      updateAI(players, ball, dt);
+      // 开球还没开出：双方站定，不许提前跑位或越过半场
+      if (!(restartState && restartState.type === 'kickoff')) updateAI(players, ball, dt);
 
       // 定位球开球者可以站到边线/底线外一点点，像真实界外球那样
       const restartTaker = restartState ? restartState.taker : null;
@@ -1090,8 +1357,16 @@ function animate() {
       keepOpponentsOffKeeper();
 
       ball.update(dt);
+      // 落地音效：轻轻滚停不响，只有真正砸下来才出声
+      if (bounceCooldown > 0) bounceCooldown -= dt;
+      if (ball.bounceEvent > 3 && bounceCooldown <= 0) {
+        bounceCooldown = 0.07;
+        sfx('bounce');
+        if (ball.bounceEvent > 9) addShake(0.08, 0.1);
+      }
       // 定位球还没开出时球是钉住的，不参与碰撞和出界判定
       if (!ball.frozen) {
+        handleGoalFrame(dt);
         handleBallContact();
         handleAerialBall();
         handleTackles();
@@ -1120,6 +1395,16 @@ function animate() {
   if (toastTimer > 0) {
     toastTimer -= dt * 1000;
     if (toastTimer <= 0) toastEl.classList.add('hidden');
+  }
+
+  // 体力条：跟着当前操控的球员走，见底变红
+  if (staminaEl) {
+    staminaEl.classList.toggle('hidden', state !== 'playing');
+    if (staminaFill) {
+      const pct = Math.round(human.stamina * 100);
+      staminaFill.style.width = `${pct}%`;
+      staminaFill.classList.toggle('low', human.stamina < 0.3);
+    }
   }
 
   input.endFrame();

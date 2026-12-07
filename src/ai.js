@@ -136,11 +136,24 @@ function steer(player, destination, dt, scale = 1) {
   const distance = desired.length();
   if (distance < 0.35) {
     // 到位后慢慢停下，不再原地抖动
-    player.vel.multiplyScalar(1 - Math.min(1, dt * 6));
+    const stopStep = player.accel * 1.5 * dt;
+    const speed = player.vel.length();
+    if (speed > stopStep) player.vel.multiplyScalar(1 - stopStep / speed);
+    else player.vel.set(0, 0);
     return;
   }
   desired.normalize().multiplyScalar(player.speed * scale * Math.min(1, distance / 2.8));
-  player.vel.lerp(desired, Math.min(1, dt * 5.5));
+  // 和玩家一样受加速度限制：转身、起速都要先蹬地，不能瞬间满速
+  const dx = desired.x - player.vel.x;
+  const dy = desired.y - player.vel.y;
+  const delta = Math.hypot(dx, dy);
+  const step = player.accel * dt;
+  if (delta > step) {
+    player.vel.x += (dx / delta) * step;
+    player.vel.y += (dy / delta) * step;
+  } else {
+    player.vel.copy(desired);
+  }
 }
 
 function setIntent(player, type, x, z, scale = 0.9) {
@@ -665,8 +678,10 @@ function separate(players) {
       const dx = a.pos.x - b.pos.x;
       const dz = a.pos.y - b.pos.y;
       const distance = Math.hypot(dx, dz);
-      if (distance < 2.4 && distance > 0.001) {
-        const push = (2.4 - distance) * 1.5;
+      // 贴身距离按两人的身体半径算：原来固定 2.4 米，看起来像互相躲着跑
+      const minGap = a.radius + b.radius + 0.2;
+      if (distance < minGap && distance > 0.001) {
+        const push = (minGap - distance) * 1.8;
         a.vel.x += (dx / distance) * push;
         a.vel.y += (dz / distance) * push;
         b.vel.x -= (dx / distance) * push;

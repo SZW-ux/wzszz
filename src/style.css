@@ -88,6 +88,45 @@ html, body {
   z-index: 10;
 }
 
+/* 左下角体力条：冲刺会掉，站着慢慢回 */
+.stamina {
+  position: fixed;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: rgba(10, 14, 8, 0.88);
+  border: 3px solid #0a0f06;
+  box-shadow: inset 0 0 0 2px #3a4630, 3px 3px 0 rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.stamina-label {
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  color: var(--muted);
+}
+
+.stamina-track {
+  width: 132px;
+  height: 12px;
+  background: #202b1a;
+  box-shadow: inset 0 0 0 2px #0d1309;
+}
+
+.stamina-fill {
+  width: 100%;
+  height: 100%;
+  background: #8fe36a;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+.stamina-fill.low { background: #ff5b4d; }
+
 .hud-red { color: var(--red); text-shadow: 2px 2px 0 #4a0f0a; }
 .hud-blue { color: var(--blue); text-shadow: 2px 2px 0 #0a2450; }
 .hud-center { color: var(--accent); font-size: 13px; text-shadow: 2px 2px 0 #4a3a00; }

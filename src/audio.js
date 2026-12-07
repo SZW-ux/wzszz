@@ -104,6 +104,17 @@ export function sfx(name) {
       blip({ freq: 520, to: 880, dur: 0.07, vol: 0.35 });
       noise({ dur: 0.05, vol: 0.16, cutoff: 2600 });
       break;
+    // 打在门柱/横梁上的金属声：高频三角波 + 短噪声，和踢球声明显区分
+    case 'post':
+      blip({ freq: 1180, to: 720, type: 'triangle', dur: 0.22, vol: 0.34 });
+      blip({ freq: 1760, to: 1240, type: 'triangle', dur: 0.12, vol: 0.2 });
+      noise({ dur: 0.05, vol: 0.12, cutoff: 3200 });
+      break;
+    // 球落地：低频闷响，力度跟着落地速度走
+    case 'bounce':
+      blip({ freq: 190, to: 120, dur: 0.05, vol: 0.2 });
+      noise({ dur: 0.03, vol: 0.1, cutoff: 900 });
+      break;
     case 'whistle':
       blip({ freq: 1560, to: 1480, type: 'triangle', dur: 0.16, vol: 0.3 });
       blip({ freq: 1560, to: 1420, type: 'triangle', dur: 0.16, vol: 0.3, delay: 0.2 });

@@ -161,6 +161,13 @@ export class Player {
     // 出球方向（传球/射门）：由玩家的移动方向实时决定
     this.aim = new THREE.Vector2(0, team === 'red' ? -1 : 1);
     this.speed = isHuman ? 12.8 : isGoalkeeper ? 9.2 : 10.4;
+    // 加速度上限：起步有半秒左右的提速过程，不像原来那样瞬间达到全速
+    this.accel = isHuman ? 26 : 20;
+    // 体力：冲刺掉、走动回；见底后加不动速，只能匀速跑
+    this.stamina = 1;
+    this.sprinting = false;
+    // 门将抱球计时（主循环里累加，用头顶的圈显示剩余时间）
+    this.keeperHold = 0;
     this.holdTimer = 0;
     this.radius = 0.85;
     this.kickCooldown = 0;
@@ -279,6 +286,19 @@ export class Player {
     this.callMarker.position.y = 2.9;
     this.callMarker.visible = false;
     this.mesh.add(this.callMarker);
+
+    // 门将头顶的持球倒计时圈：每过一秒缩一圈，只剩四分之一时变红
+    this.holdRingMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    this.holdRing = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.1, 4, 22), this.holdRingMaterial);
+    this.holdRing.rotation.x = Math.PI / 2;
+    this.holdRing.position.y = 3.3;
+    this.holdRing.visible = false;
+    this.mesh.add(this.holdRing);
 
     // 持球光圈：像素方块环 + 淡淡的光晕，跟随脚下位置
     this.possessionRing = new THREE.Group();
@@ -508,6 +528,18 @@ export class Player {
     this.callMarker.visible = !this.isHuman && this.calling;
     if (this.callMarker.visible) {
       this.callMarker.position.y = 2.9 + Math.sin(time * 8) * 0.1;
+    }
+
+    // 门将抱球计时：圈越小剩得越少，最后 1 秒变红闪烁
+    const holding = this.isGoalkeeper && this.holdingBall;
+    this.holdRing.visible = holding;
+    if (holding) {
+      const left = THREE.MathUtils.clamp(1 - this.keeperHold / 4, 0, 1);
+      this.holdRing.scale.setScalar(0.35 + left * 0.65);
+      this.holdRing.rotation.y += dt * 1.8;
+      const blink = left < 0.25 ? 0.55 + Math.abs(Math.sin(time * 16)) * 0.45 : 1;
+      this.holdRingMaterial.color.setHex(left < 0.25 ? 0xff4d4d : left < 0.55 ? 0xff9f43 : 0xffe066);
+      this.holdRingMaterial.opacity = 0.95 * blink;
     }
 
     this.possessionRing.visible = this.hasBall && this.tackleTimer <= 0;
@@ -1169,6 +1201,8 @@ export class Ball {
     this.radius = BALL_RADIUS;
     this.y = this.radius;
     this.vy = 0;
+    // 上一帧高度，给横梁做扫掠碰撞（高速球一帧就能跳过整根横梁）
+    this.prevY = this.radius;
     this.lastTouchTeam = null;
     this.lastTouchPlayer = null;
     // 被门将抱在手里时指向门将，跳过常规物理
@@ -1185,6 +1219,8 @@ export class Ball {
     // 上一帧位置，用来算滚动的转角
     this._lastX = 0;
     this._lastZ = 0;
+    // 本帧落地时的冲击速度，交给主循环放落地音效；0 表示没落地
+    this.bounceEvent = 0;
 
     this.mesh = new THREE.Mesh(
       new THREE.SphereGeometry(this.radius * 2, 24, 16),
@@ -1242,6 +1278,7 @@ export class Ball {
   }
 
   update(dt) {
+    this.bounceEvent = 0;
     if (this.protectTimer > 0) {
       this.protectTimer -= dt;
       if (this.protectTimer <= 0) this.clearShield();
@@ -1276,17 +1313,29 @@ export class Ball {
     // 记录上一帧位置，供高速球做扫掠碰撞，避免穿过球员
     this.prevPos.copy(this.pos);
     this.pos.addScaledVector(this.vel, dt);
-    // 地面滚动阻力 + 轻微空气阻力：快球衝得远、慢球很快停住；进了网窝再补一道强阻尼
+    // 空气阻力随速度平方增长：贴地滚的球只受滚动阻力，飞在空中的快球衰减更明显，
+    // 一脚 70 的长传到门前会自然掉到 55 左右，而不是全程匀速。进网窝再补一道强阻尼。
     const speed = this.vel.length();
-    const decay = this.inNet ? 4.4 : this.y > 0.9 ? 0.28 : 0.72;
+    const airborne = this.y > this.radius + 0.05;
+    const decay = this.inNet ? 4.4 : airborne ? 0.18 + speed * 0.0034 : 0.72;
     this.vel.multiplyScalar(Math.exp(-decay * dt));
-    if (speed < 1.2 && this.y <= this.radius * 1.2) this.vel.set(0, 0);
+    if (speed < 1.2 && !airborne) this.vel.set(0, 0);
 
+    this.prevY = this.y;
     this.vy -= 20 * dt;
     this.y += this.vy * dt;
     if (this.y < this.radius) {
+      const impact = Math.abs(this.vy);
       this.y = this.radius;
-      this.vy = Math.abs(this.vy) > 1.5 ? -this.vy * 0.45 : 0;
+      // 落地反弹：球打得越狠回弹越高，同时被地面吃掉一部分水平速度（不是无损弹跳）
+      if (impact > 1.5) {
+        const restitution = THREE.MathUtils.clamp(0.38 + impact * 0.012, 0.4, 0.62);
+        this.vy = impact * restitution;
+        this.vel.multiplyScalar(0.94);
+        this.bounceEvent = impact;
+      } else {
+        this.vy = 0;
+      }
     }
 
     // 球网碰撞：后网、侧网、顶网把球兜在门里

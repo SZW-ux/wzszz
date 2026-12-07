@@ -17,6 +17,11 @@
     <div class="hud-side hud-blue">蓝队 · AI</div>
   </div>
 
+  <div id="stamina" class="stamina hidden">
+    <div class="stamina-label">体力</div>
+    <div class="stamina-track"><div id="stamina-fill" class="stamina-fill"></div></div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <div id="goal-text" class="goal-text hidden">GOAL!</div>
 
@@ -26,9 +31,10 @@
       <p class="subtitle">FC 像素风 · 五人制 · 金球制胜</p>
       <div class="rules">
         <p>红队谁持球你就自动控制谁；无球时按 Tab 切换控制球员。</p>
-        <p>边线出界手抛球，底线出界判角球或球门球。</p>
-        <p>门将抱球、角球、界外球都由你亲自开球。</p>
-        <p>门将手抛球和球门球刚开出时受保护，对手不能直接抢断。</p>
+        <p>开球时对手退出中圈、双方各在本方半场；边线出界是脚踢界外球。</p>
+        <p>门将抱球、角球、界外球、任意球都由你亲自开球，站着不开发会自动开出。</p>
+        <p>门将持球超过 4 秒判违例，球权交给对方；刚出球时受保护，不能直接抢断。</p>
+        <p>冲刺消耗体力，体力见底会退回普通跑速；射门打中门柱/横梁会弹回场内。</p>
         <p>任意一方进球（包括乌龙球），比赛立即结束。</p>
       </div>
       <div class="controls">
