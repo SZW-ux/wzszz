@@ -207,6 +207,7 @@ export class Player {
       bodyX: 0,
       bodyY: 0,
       bodyRoll: 0,
+      bodyYaw: 0,
       pitch: 0,
       leftLeg: 0,
       rightLeg: 0,
@@ -421,7 +422,7 @@ export class Player {
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     const yawStep = yawDiff * (1 - Math.exp(-dt * 15));
     this.yaw += yawStep;
-    this.mesh.rotation.y = this.yaw;
+    this.mesh.rotation.y = this.yaw + this.pose.bodyYaw;
 
     // 惯性：加减速让身体前压/后仰，急转弯往外侧甩，动作不再像木头人
     const speedNow = this.vel.length();
@@ -451,7 +452,10 @@ export class Player {
     }
 
     const target = this.computePose(time, active, phase);
-    const rate = loopPose ? 15 + this.animSwitch * 14 : 34 + this.animSwitch * 26;
+    // 跑动姿态是连续正弦，跟随速率太低会把摆幅削掉三成、相位还滞后半拍，
+    // 看上去就是「腿在拖、手不摆」。移动时加快跟随；站着不动时慢慢过渡。
+    const running = this.vel.length() > 1.2;
+    const rate = loopPose ? (running ? 44 : 15) + this.animSwitch * 14 : 34 + this.animSwitch * 26;
     const k = 1 - Math.exp(-dt * rate);
     const pose = this.pose;
     for (const key in pose) pose[key] += (target[key] - pose[key]) * k;
@@ -582,6 +586,7 @@ export class Player {
     p.bodyX = 0;
     p.bodyY = 0;
     p.bodyRoll = 0;
+    p.bodyYaw = 0;
     p.pitch = 0;
     p.leftLeg = 0;
     p.rightLeg = 0;
@@ -676,31 +681,48 @@ export class Player {
       } else if (move > 0.04) {
         // 跑动：慢跑和冲刺是两种步态，步频、摆幅、前倾、摆臂都随速度变化
         const sprint = THREE.MathUtils.clamp((move - 0.5) / 0.7, 0, 1);
-        const stride = time * (7.2 + move * 6.4);
+        const stride = time * (7.4 + move * 6.2);
         const swing = Math.sin(stride);
-        const amp = 0.62 + 0.55 * sprint;
-        // 摆动腿抬膝、屈膝收腿；后摆时小腿也跟着甩起来（脚后跟踢臀）
-        const liftL = Math.max(0, -swing);
-        const liftR = Math.max(0, swing);
+        const amp = 0.7 + 0.58 * sprint;
+
+        // 大腿：正弦摆动。落地那一侧腿伸出去够地，后摆那一侧甩到身后
         p.leftLeg = swing * amp;
         p.rightLeg = -swing * amp;
-        p.leftKnee = 0.12 + liftL * (0.85 + 0.6 * sprint) + Math.max(0, swing) * 0.5;
-        p.rightKnee = 0.12 + liftR * (0.85 + 0.6 * sprint) + Math.max(0, -swing) * 0.5;
-        // 摆臂：前摆时肘部展开、向后摆时收肘，手不会糊在胸前
-        const armAmp = 0.48 + 0.4 * sprint;
+
+        // 膝盖：屈膝高峰不在「腿最靠后」的瞬间，而是在收腿往前甩的路上（脚后跟踢向屁股），
+        // 落地前把小腿伸直。用带相位偏移的正弦算，才有蹬地—折叠—前伸的节奏，
+        // 否则两条腿像直棍一样来回摆，就是"僵尸跑"。
+        const foldL = Math.max(0, Math.sin(stride - 0.55 * Math.PI));
+        const foldR = Math.max(0, Math.sin(stride + 0.45 * Math.PI));
+        p.leftKnee = 0.1 + foldL * (1.0 + 0.55 * sprint) + Math.max(0, swing) * 0.22;
+        p.rightKnee = 0.1 + foldR * (1.0 + 0.55 * sprint) + Math.max(0, -swing) * 0.22;
+
+        // 摆臂：与腿反相，前摆收紧肘、后摆甩开，幅度比原来大一半
+        const armAmp = 0.8 + 0.46 * sprint;
         p.leftArm = -swing * armAmp;
         p.rightArm = swing * armAmp;
-        p.leftElbow = 0.62 - 0.35 * Math.max(0, swing) + 0.12 * sprint;
-        p.rightElbow = 0.62 - 0.35 * Math.max(0, -swing) + 0.12 * sprint;
-        p.leftArmRoll = 0.2 + 0.08 * sprint;
-        p.rightArmRoll = -(0.2 + 0.08 * sprint);
-        // 每步一次弹跳：冲刺时上下起伏更明显
-        p.bodyY = -0.02 + Math.abs(swing) * (0.05 + 0.06 * sprint);
-        p.bodyRoll = swing * 0.05 * move + this.turnLean;
-        p.pitch = -(0.08 + 0.2 * sprint) - this.gaitLean;
-        // 身体前倾时抬头保持视线水平
-        p.headPitch = -(0.06 + 0.12 * sprint);
-        p.headYaw = Math.sin(stride * 0.5) * 0.04;
+        const fwdL = Math.max(0, -p.leftArm);
+        const fwdR = Math.max(0, -p.rightArm);
+        // 手臂本来就短，肘部弯太多就成了「抱拳架」，改成接近直臂钟摆
+        p.leftElbow = 0.16 + 0.3 * fwdL;
+        p.rightElbow = 0.16 + 0.3 * fwdR;
+        p.leftArmRoll = 0.3 + 0.1 * sprint;
+        p.rightArmRoll = -(0.3 + 0.1 * sprint);
+        // 手往前摆时略微收向身体中线，跑起来不会一直支在身体两侧
+        p.leftShoulderYaw = -0.18 * fwdL;
+        p.rightShoulderYaw = 0.18 * fwdR;
+
+        // 每步一次弹跳（一个步幅两次），冲刺时起伏更明显；再叠一点左右晃动
+        const bounce = Math.abs(swing);
+        p.bodyY = -0.035 + bounce * (0.07 + 0.07 * sprint);
+        p.bodyX = Math.sin(stride) * 0.02 * move;
+        p.bodyRoll = swing * 0.07 * move + this.turnLean;
+        // 骨盆跟着摆腿拧一点：跑动时同侧髋往前送，斜俯视下这个扭转最容易被看出来
+        p.bodyYaw = swing * 0.1 * Math.min(move, 1);
+        p.pitch = -(0.1 + 0.24 * sprint) - this.gaitLean;
+        // 身体前倾、上下颠的时候头要稳住，视线才不会跟着乱点
+        p.headPitch = -(0.08 + 0.15 * sprint) + bounce * 0.05;
+        p.headYaw = -p.bodyYaw * 0.8 + Math.sin(stride * 0.5) * 0.04;
       } else {
         // 站立：呼吸起伏 + 轻微晃身
         const breathe = Math.sin(time * 2.1);

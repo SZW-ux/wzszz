@@ -476,9 +476,10 @@ function takeRestart(action, p, percent) {
     loft = action === 'pass' ? 0.3 + p * 0.2 : 0.78 + p * 0.18;
     type2 = action === 'pass' ? 'pass' : lofted ? 'pass' : 'shoot';
   } else {
-    power = 26 + p * 28;
-    loft = 0.25 + p * 0.35;
-    type2 = 'throw';
+    // 界外球：五人制是脚踢界外球，用传球动作把球扫进场，不是手抛
+    power = 30 + p * 30;
+    loft = 0.18 + p * 0.32;
+    type2 = 'pass';
   }
 
   ball.frozen = false;
@@ -938,10 +939,9 @@ function beginRestart(type, team, x, z) {
   if (taker) {
     // 开球者站在球后方，球正好在脚前，可以直接蓄力
     if (type === 'throwin') {
-      // 界外球：站在边线上、稍微侧开，球不会被身体挡住
-      const sideX = -aim.y;
-      const sideZ = aim.x;
-      taker.setPosition(x - aim.x * 0.55 + sideX * 1.05, z - aim.y * 0.55 + sideZ * 1.05);
+      // 界外球是脚踢的：开球者站到边线外侧，球压在边线上，脚正好够到
+      const side = Math.sign(x) || 1;
+      taker.setPosition(side * (FIELD.halfWidth + 1.05), z);
     } else {
       taker.setPosition(x - aim.x * 1.35, z - aim.y * 1.35);
     }
@@ -955,11 +955,11 @@ function beginRestart(type, team, x, z) {
     setControlled(taker, aim);
     restartState = { type, team, taker, timer: 0, playerTake: true };
     const hint =
-      type === 'corner' ? '长按 J 短角球 / K 传中，方向键调落点' : '长按 J 手抛 / K 长传，方向键调方向';
+      type === 'corner' ? '长按 J 短角球 / K 传中，方向键调落点' : '长按 J 短传 / K 长传，方向键调方向';
     showToast(`红队${type === 'corner' ? '角球' : '界外球'} · ${hint}`, 3200);
   } else {
     restartState = { type, team, taker, timer: 1.1 };
-    showToast(`${type === 'throwin' ? '手抛球' : '角球'} · ${team === 'red' ? '红队' : '蓝队'}`, 1500);
+    showToast(`${type === 'throwin' ? '界外球' : '角球'} · ${team === 'red' ? '红队' : '蓝队'}`, 1500);
   }
 }
 
@@ -977,7 +977,7 @@ function completeRestart() {
     const mate = mates[0];
     const targetX = mate ? mate.pos.x : -Math.sign(ball.pos.x) * 10;
     const targetZ = mate ? mate.pos.y : ball.pos.y;
-    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 26, team, taker, 'throw', 0.22);
+    kickBall(ball, ball.pos.x, ball.pos.y, targetX, targetZ, 32, team, taker, 'pass', 0.24);
   } else if (type === 'corner') {
     // 角球吊向门前（+zSign 方向），不是往回踢
     kickBall(ball, ball.pos.x, ball.pos.y, 0, zSign * (FIELD.halfLength - 11), 40, team, taker, 'pass', 0.8);
@@ -1019,7 +1019,7 @@ function checkBall() {
     const team = ball.lastTouchTeam === 'red' ? 'blue' : 'red';
     const side = Math.sign(ball.pos.x) || 1;
     const z = THREE.MathUtils.clamp(ball.pos.y, -FIELD.halfLength + 2, FIELD.halfLength - 2);
-    beginRestart('throwin', team, side * (FIELD.halfWidth - 0.9), z);
+    beginRestart('throwin', team, side * (FIELD.halfWidth - 0.15), z);
   }
 }
 
@@ -1077,11 +1077,11 @@ function animate() {
       updateHuman(dt);
       updateAI(players, ball, dt);
 
-      // 定位球开球者可以站到边线/底线外一点点，像真实掷界外球那样
+      // 定位球开球者可以站到边线/底线外一点点，像真实界外球那样
       const restartTaker = restartState ? restartState.taker : null;
       for (const player of players) {
         player.update(dt, elapsed);
-        const pad = player === restartTaker ? -0.6 : 1;
+        const pad = player === restartTaker ? -1.1 : 1;
         player.pos.x = THREE.MathUtils.clamp(player.pos.x, -FIELD.halfWidth + pad, FIELD.halfWidth - pad);
         player.pos.y = THREE.MathUtils.clamp(player.pos.y, -FIELD.halfLength + pad, FIELD.halfLength - pad);
         if (player.vel.length() > player.speed * 1.35) player.vel.setLength(player.speed * 1.35);
