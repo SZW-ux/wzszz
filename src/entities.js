@@ -227,6 +227,8 @@ export class Player {
     this.tackleTimer = 0;
     this.tackleCooldown = 0;
     this.tackleDir = new THREE.Vector2();
+    // 同一次铲球只吹一次犯规，冷却防止多人叠在一起时连续鸣哨
+    this.foulCooldown = 0;
     this.calling = false;
     this.dribbling = false;
     this.hasBall = false;
@@ -696,6 +698,7 @@ export class Player {
     if (this.kickCooldown > 0) this.kickCooldown -= dt;
     if (this.tackleTimer > 0) this.tackleTimer -= dt;
     if (this.tackleCooldown > 0) this.tackleCooldown -= dt;
+    if (this.foulCooldown > 0) this.foulCooldown -= dt;
     if (this.holdTimer > 0) this.holdTimer -= dt;
     if (this.diveTimer > 0) this.diveTimer -= dt;
     if (this.diveCooldown > 0) this.diveCooldown -= dt;

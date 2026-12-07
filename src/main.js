@@ -211,6 +211,9 @@ let restartState = null;
 let offsideWatch = null;
 // 最近一次定位球开球时刻，用来豁免开球/角球/任意球的越位判定
 let restartKickAt = -1;
+// 任意球防守距离：按 105×68 缩到本场地比例，现实 9.15 米约等于这里 7.5 米。
+// 犯规、越位、门将持球违例都按这个距离退防，并让最近两人排人墙。
+const FREE_KICK_DISTANCE = 7.5;
 // 门将持球计时：11 人制规则，门将持球超过 6 秒判违例
 const KEEPER_HOLD_LIMIT = 6;
 let keeperHoldTime = 0;
@@ -395,6 +398,7 @@ function resetMatch() {
   for (const player of players) {
     player.tackleTimer = 0;
     player.tackleCooldown = 0;
+    player.foulCooldown = 0;
     player.calling = false;
     player.dribbling = false;
     player.hasBall = false;
@@ -664,6 +668,12 @@ function releaseKick(key, duration) {
     return;
   }
 
+  // 点球：单独处理，方向永远指向对方球门
+  if (restartState && restartState.type === 'penalty' && restartState.taker === human) {
+    takePenalty(action, p, percent);
+    return;
+  }
+
   // 定位球由玩家开球：球钉在原地，按蓄力方向与力度开出去
   if (restartState && restartState.playerTake) {
     takeRestart(action, p, percent);
@@ -791,10 +801,10 @@ function takeRestart(action, p, percent) {
     loft = 0.06 + p * 0.18;
     type2 = 'pass';
   } else if (type === 'freekick') {
-    // 任意球：短传或直接吊向门前
-    power = 28 + p * 30;
-    loft = 0.12 + p * 0.3;
-    type2 = 'pass';
+    // 任意球：J 短传重整，K / I 直接射门，不再是只能传球
+    power = action === 'pass' ? 28 + p * 26 : 42 + p * 34;
+    loft = action === 'pass' ? 0.12 + p * 0.2 : 0.14 + p * 0.3;
+    type2 = action === 'pass' ? 'pass' : 'shoot';
   } else if (type === 'goalkick') {
     // 球门球：小禁区内摆球，用脚开出去，不是抱在手里抛
     power = 34 + p * 30;
@@ -815,6 +825,26 @@ function takeRestart(action, p, percent) {
   restartState = null;
   resetCharge();
   showToast(`${restartLabel(type)}开出 ${percent}%`, 800);
+}
+
+// 点球主罚：只能朝对方球门踢，J 轻一点、K 力量更大，I 可以挑射
+function takePenalty(action, p, percent) {
+  const { team, taker } = restartState;
+  const goalZ = team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+  const aim = aimDirection();
+  // 玩家如果朝后或朝边线瞄，强行掰回球门方向，避免点球踢出底线看不懂
+  const towardGoal = Math.sign(goalZ - ball.pos.y);
+  if (aim.y * towardGoal < 0.25) aim.set(0, towardGoal);
+  else aim.normalize();
+  const power = action === 'pass' ? 44 + p * 16 : 54 + p * 24;
+  const loft = action === 'loftshot' ? 0.32 + p * 0.2 : 0;
+  ball.frozen = false;
+  restartKickAt = elapsed;
+  kickBall(ball, ball.pos.x, ball.pos.y, ball.pos.x + aim.x * 46, ball.pos.y + aim.y * 46, power, team, taker, 'shoot', loft);
+  if (taker) taker.kickCooldown = 1.0;
+  restartState = null;
+  resetCharge();
+  showToast(`点球主罚 ${percent}%`, 900);
 }
 
 function updateCharge(dt, canCharge) {
@@ -1178,12 +1208,67 @@ function handleAerialBall() {
   if (best.isHuman) showToast('头球！', 700);
 }
 
+// 判罚犯规：地点在防守方本方禁区内就判点球，否则判直接任意球
+function awardFoul(foulingTeam, victim, x, z, reason) {
+  if (state !== 'playing' || restartState) return;
+  const fouledTeam = foulingTeam === 'red' ? 'blue' : 'red';
+  const foulingName = foulingTeam === 'red' ? '红队' : '蓝队';
+  const fouledName = fouledTeam === 'red' ? '红队' : '蓝队';
+  sfx('whistle');
+  addShake(0.14, 0.16);
+
+  const fx = THREE.MathUtils.clamp(x, -FIELD.halfWidth + 1, FIELD.halfWidth - 1);
+  const fz = THREE.MathUtils.clamp(z, -FIELD.halfLength + 2, FIELD.halfLength - 2);
+  // 犯规方的本方球门：红队 +z，蓝队 -z。在这个禁区内被犯规 → 点球。
+  const ownGoalSign = foulingTeam === 'red' ? 1 : -1;
+  const inOwnPenaltyArea =
+    Math.abs(fx) < FIELD.penaltyHalfWidth - 0.3 &&
+    fz * ownGoalSign > FIELD.halfLength - FIELD.penaltyDepth;
+
+  if (inOwnPenaltyArea) {
+    const spotZ = ownGoalSign * (FIELD.halfLength - FIELD.penaltySpot);
+    beginRestart('penalty', fouledTeam, 0, spotZ);
+    showToast(`${foulingName}禁区内${reason} · ${fouledName}点球`, 2600);
+  } else {
+    beginRestart('freekick', fouledTeam, fx, fz);
+    showToast(`${foulingName}${reason} · ${fouledName}任意球`, 2400);
+  }
+  if (victim) victim.emote = null;
+}
+
 function handleTackles() {
   if (ball.y > 1.6 || ball.holder || ball.frozen) return;
   for (const player of players) {
     if (player.tackleTimer <= 0) continue;
     // 门将刚开出的球有保护期，铲不到
     if (ball.shieldedFrom(player)) continue;
+
+    // 先判断有没有铲到人：背后铲球，或者压根没碰到球就撞人，都是犯规
+    if (player.foulCooldown <= 0) {
+      for (const opponent of players) {
+        if (opponent.team === player.team) continue;
+        const gap = player.pos.distanceTo(opponent.pos);
+        if (gap > player.radius + opponent.radius + 0.55) continue;
+        const ballToTackler = player.pos.distanceTo(ball.pos);
+        const ballToVictim = opponent.pos.distanceTo(ball.pos);
+        const hasBall = ballToVictim < 2.5 || ball.lastTouchPlayer === opponent;
+        if (!hasBall) continue;
+        const bx = player.pos.x - opponent.pos.x;
+        const bz = player.pos.y - opponent.pos.y;
+        const blen = Math.hypot(bx, bz) || 1;
+        // 从对手身后铲：以对手的朝向为基准
+        const behind = (bx * opponent.facing.x + bz * opponent.facing.y) / blen < -0.15;
+        const missedBall = ballToTackler > 3.2;
+        if (behind || missedBall) {
+          player.foulCooldown = 2.5;
+          player.tackleTimer = 0;
+          player.vel.set(0, 0);
+          awardFoul(player.team, opponent, opponent.pos.x, opponent.pos.y, behind ? '背后铲人' : '铲球没碰到球');
+          return;
+        }
+      }
+    }
+
     if (player.pos.distanceTo(ball.pos) < 2) {
       ball.lastTouchTeam = player.team;
       ball.lastTouchPlayer = player;
@@ -1211,10 +1296,12 @@ function keepOpponentsOffKeeper() {
   }
 }
 
-// 定位球/球门球摆好时，对方按规矩退到开球点外，不来干扰
-function pushOpponentsBack(team, x, z, radius) {
+// 定位球/球门球摆好时，对方按规矩退到开球点外，不来干扰。
+// 任意球时门将不能一起被推走，否则会离开球门，所以这里可以跳过门将。
+function pushOpponentsBack(team, x, z, radius, skipGoalkeeper = false) {
   for (const player of players) {
     if (player.team === team) continue;
+    if (skipGoalkeeper && player.isGoalkeeper) continue;
     const dx = player.pos.x - x;
     const dz = player.pos.y - z;
     const distance = Math.hypot(dx, dz);
@@ -1224,6 +1311,85 @@ function pushOpponentsBack(team, x, z, radius) {
     player.setPosition(x + nx * radius, z + nz * radius);
     player.vel.set(0, 0);
   }
+}
+
+// 任意球人墙：离球最近的两名非门将防守者站到人墙位置，其余人继续退到距离外
+function setupFreeKickWall(team, x, z) {
+  const goalZ = team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+  const dx = -x;
+  const dz = goalZ - z;
+  const length = Math.hypot(dx, dz) || 1;
+  const ux = dx / length;
+  const uz = dz / length;
+  // 人墙的横向轴：垂直于球到球门的方向
+  const px = -uz;
+  const pz = ux;
+  const wall = players
+    .filter((player) => player.team !== team && !player.isGoalkeeper)
+    .sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
+  wall.slice(0, 2).forEach((player, index) => {
+    const side = index === 0 ? -0.9 : 0.9;
+    const wx = THREE.MathUtils.clamp(x + ux * FREE_KICK_DISTANCE + px * side, -FIELD.halfWidth + 1, FIELD.halfWidth - 1);
+    const wz = THREE.MathUtils.clamp(z + uz * FREE_KICK_DISTANCE + pz * side, -FIELD.halfLength + 1, FIELD.halfLength - 1);
+    player.setPosition(wx, wz);
+    player.vel.set(0, 0);
+    player.facing.set(ux, uz);
+    player.aim.set(ux, uz);
+  });
+}
+
+// 点球站位：门将站门线，防守方退出禁区，进攻方退到点球点之后，中锋主罚
+function setupPenalty(team, x, z) {
+  const goalZ = team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+  const attackSign = Math.sign(goalZ); // 被攻击球门的方向，也是防守方的本方球门方向
+  const spotZ = attackSign * (FIELD.halfLength - FIELD.penaltySpot);
+  x = 0;
+  z = spotZ;
+
+  const defenders = players.filter((player) => player.team !== team);
+  const keeper = defenders.find((player) => player.isGoalkeeper);
+  if (keeper) {
+    keeper.setPosition(0, attackSign * (FIELD.halfLength - 0.6));
+    keeper.facing.set(0, -attackSign);
+    keeper.aim.set(0, -attackSign);
+    keeper.vel.set(0, 0);
+  }
+  let slot = 0;
+  for (const player of defenders) {
+    if (player === keeper) continue;
+    const lane = (slot - 2) * 6;
+    player.setPosition(
+      THREE.MathUtils.clamp(lane, -FIELD.halfWidth + 2, FIELD.halfWidth - 2),
+      attackSign * (FIELD.halfLength - FIELD.penaltyDepth - 2.5)
+    );
+    player.facing.set(0, -attackSign);
+    player.aim.set(0, -attackSign);
+    player.vel.set(0, 0);
+    slot += 1;
+  }
+
+  const squad = players.filter((player) => player.team === team && !player.isGoalkeeper);
+  squad.sort((a, b) => {
+    const aForward = a.role === 'ST' ? 1 : 0;
+    const bForward = b.role === 'ST' ? 1 : 0;
+    if (aForward !== bForward) return bForward - aForward;
+    return Math.abs(a.home.x) - Math.abs(b.home.x);
+  });
+  const taker = squad[0] || players.find((player) => player.team === team) || null;
+  slot = 0;
+  for (const player of squad) {
+    if (player === taker) continue;
+    const lane = (slot - 2) * 7;
+    player.setPosition(
+      THREE.MathUtils.clamp(lane, -FIELD.halfWidth + 2, FIELD.halfWidth - 2),
+      spotZ - attackSign * 6
+    );
+    player.facing.set(0, attackSign);
+    player.aim.set(0, attackSign);
+    player.vel.set(0, 0);
+    slot += 1;
+  }
+  return { taker, x, z };
 }
 
 // 定位球默认瞄准方向：角球吊向门前，界外球朝场内
@@ -1280,6 +1446,7 @@ function restartLabel(type) {
   if (type === 'throwin') return '手抛界外球';
   if (type === 'goalkick') return '球门球';
   if (type === 'freekick') return '任意球';
+  if (type === 'penalty') return '点球';
   if (type === 'kickoff') return '开球';
   return '定位球';
 }
@@ -1291,6 +1458,9 @@ function beginRestart(type, team, x, z) {
     player.pendingKick = null;
     player.charge.active = false;
     player.holdingBall = false;
+    // 哨响后停掉所有正在进行的铲球，免得定位球摆好还有人滑出去
+    player.tackleTimer = 0;
+    player.foulCooldown = Math.max(player.foulCooldown, 0.5);
   }
   ball.holder = null;
   ball.frozen = false;
@@ -1325,8 +1495,17 @@ function beginRestart(type, team, x, z) {
     return;
   }
 
-  // 球门球：球摆在小禁区内，门将用脚开；对方退出禁区，不再是抱在手里抛
   let forcedTaker = null;
+
+  // 点球：摆到点球点，门将站门线，其余人按点球规则退开，中锋主罚
+  if (type === 'penalty') {
+    const setup = setupPenalty(team, x, z);
+    x = setup.x;
+    z = setup.z;
+    forcedTaker = setup.taker;
+  }
+
+  // 球门球：球摆在小禁区内，门将用脚开；对方退出禁区，不再是抱在手里抛
   if (type === 'goalkick') {
     const sign = Math.sign(z) || (team === 'red' ? 1 : -1);
     z = sign * (FIELD.halfLength - 2.4);
@@ -1342,8 +1521,11 @@ function beginRestart(type, team, x, z) {
   ball.vy = 0;
   ball.lastTouchTeam = team;
   ball.mesh.position.set(x, ball.y, z);
-  // 任意球：防守方要退到 4.5 米外，不能站在球前面挡
-  if (type === 'freekick') pushOpponentsBack(team, x, z, 4.5);
+  // 任意球：防守方退到规定距离外，最近两人排人墙，门将留在球门前
+  if (type === 'freekick') {
+    pushOpponentsBack(team, x, z, FREE_KICK_DISTANCE, true);
+    setupFreeKickWall(team, x, z);
+  }
 
   const candidates = players.filter((player) => player.team === team && !player.isGoalkeeper);
   candidates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
@@ -1380,7 +1562,9 @@ function beginRestart(type, team, x, z) {
           ? '长按 J 传给队友 / K 开大脚'
           : type === 'corner'
             ? '长按 J 短角球 / K 传中，方向键调落点'
-            : '长按 J 短传 / K 长传，方向键调方向';
+            : type === 'penalty'
+              ? 'J / K 主罚点球，方向键瞄准球门两侧'
+              : '长按 J 短传 / K 长传，方向键调方向';
     showToast(`红队${restartLabel(type)} · ${hint}`, 3200);
   } else {
     restartState = { type, team, taker, timer: 1.1, wait: 0, playerTake: false };
@@ -1405,12 +1589,31 @@ function completeRestart() {
     const mate = mates[0];
     kickBall(ball, 0, 0, mate ? mate.pos.x : 0, mate ? mate.pos.y : dir * 12, 26, team, taker, 'pass');
   } else if (type === 'freekick') {
-    // 任意球：先交给附近没人盯的队友，战术犯规的球权不浪费
-    const mates = players.filter((player) => player.team === team && player !== taker);
-    mates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
-    const mate = mates[0];
-    if (mate) kickBall(ball, ball.pos.x, ball.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 34, team, taker, 'pass');
-    else kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 38, team, taker, 'shoot');
+    // 任意球：进射程就直接打门，远了再交给附近队友重组
+    const goalZ = team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+    const distanceToGoal = Math.abs(goalZ - ball.pos.y);
+    const keeper = players.find((player) => player.team !== team && player.isGoalkeeper);
+    if (distanceToGoal < 24) {
+      const aimX = keeper
+        ? THREE.MathUtils.clamp(-Math.sign(keeper.pos.x || 1) * (FIELD.goalHalfWidth - 0.9), -FIELD.goalHalfWidth + 0.8, FIELD.goalHalfWidth - 0.8)
+        : 0;
+      kickBall(ball, ball.pos.x, ball.pos.y, aimX, goalZ, THREE.MathUtils.clamp(46 + distanceToGoal * 0.6, 46, 72), team, taker, 'shoot', 0.15);
+    } else {
+      const mates = players.filter((player) => player.team === team && player !== taker);
+      mates.sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos));
+      const mate = mates[0];
+      if (mate) kickBall(ball, ball.pos.x, ball.pos.y, mate.pos.x + mate.vel.x * 0.3, mate.pos.y + mate.vel.y * 0.3, 34, team, taker, 'pass');
+      else kickBall(ball, ball.pos.x, ball.pos.y, 0, -zSign * 14, 38, team, taker, 'shoot');
+    }
+  } else if (type === 'penalty') {
+    // 点球：门将站中间，AI 主罚打反方向，一脚定胜负
+    const goalZ = team === 'red' ? -FIELD.halfLength : FIELD.halfLength;
+    const keeper = players.find((player) => player.team !== team && player.isGoalkeeper);
+    const aimX = keeper
+      ? -Math.sign(keeper.pos.x || 1) * (FIELD.goalHalfWidth - 0.8)
+      : 0;
+    kickBall(ball, ball.pos.x, ball.pos.y, aimX, goalZ, 60, team, taker, 'shoot', 0);
+    if (taker) taker.kickCooldown = 1.0;
   } else if (type === 'throwin') {
     // 界外球：AI 也必须是手抛，不能脚踢
     const mates = players.filter((player) => player.team === team && player !== taker && !player.isGoalkeeper);
@@ -1685,9 +1888,9 @@ function animate() {
     } else {
       if (input.consume('Tab')) switchPlayer(1);
       updateHuman(dt);
-      // 开球还没开出：双方站定，不许提前跑位或越过半场。
-      // 但球员的身体分离必须照常做，否则玩家带动开球者撞向对手时会穿过去、两人卡在一起。
-      if (restartState && restartState.type === 'kickoff') {
+      // 定位球还没开出：双方站定，人墙和罚球队员不能提前跑位。
+      // 身体分离照常做，否则开球者撞向对手会穿模卡住。
+      if (restartState) {
         separate(players);
       } else {
         updateAI(players, ball, dt);
