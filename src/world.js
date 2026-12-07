@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applyGrassShader } from './shaders.js';
+import { applyGrassShader, applyCrowdShader } from './shaders.js';
 import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
 // 标准 11 人制场地：105×68 米，球门 7.32×2.44 米
@@ -154,12 +154,12 @@ function buildStadium(scene, hw, hl) {
   const total = seats.length;
   crowdBody = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.6, 0.78, 0.6),
-    new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    applyCrowdShader(new THREE.MeshLambertMaterial({ color: 0xffffff }), false),
     total
   );
   crowdHead = new THREE.InstancedMesh(
     new THREE.BoxGeometry(0.42, 0.42, 0.42),
-    new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    applyCrowdShader(new THREE.MeshLambertMaterial({ color: 0xffffff }), true),
     total
   );
   const shirtColor = new THREE.Color();

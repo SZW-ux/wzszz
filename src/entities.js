@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { partTexture, headTextures, ballTexture } from './textures.js';
 import { FIELD } from './world.js';
-import { applyToonShader, addOutline } from './shaders.js';
+import { applyToonShader, addOutline, createTrailMaterial } from './shaders.js';
 
 const SHOE = 0x1d1f26;
 // 足球半径：球员肩高约 1.7，直径 0.6 大约是半个身宽，看着比人小一圈
@@ -1383,6 +1383,29 @@ export class Ball {
     this.mesh.position.set(0, this.y, 0);
     scene.add(this.mesh);
 
+    // 飞行拖尾：残影球 + 速度线，拉伸和淡出都交给着色器按球速控制
+    this.trail = [];
+    this.trailHistory = [];
+    for (let i = 0; i < 4; i++) {
+      const ghost = new THREE.Mesh(
+        new THREE.SphereGeometry(this.radius * 2, 16, 12),
+        createTrailMaterial(0xffffff)
+      );
+      ghost.visible = false;
+      scene.add(ghost);
+      this.trail.push(ghost);
+    }
+    this.speedLines = [];
+    for (let i = 0; i < 3; i++) {
+      const line = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.09, 1),
+        createTrailMaterial(0xffffff)
+      );
+      line.visible = false;
+      scene.add(line);
+      this.speedLines.push(line);
+    }
+
     // 高空球地面投影，方便判断球的落点
     this.shadow = new THREE.Mesh(
       new THREE.CircleGeometry(this.radius * 1.15, 20),
@@ -1408,6 +1431,48 @@ export class Ball {
     this._lastZ = 0;
     this.mesh.position.set(0, this.y, 0);
     this.mesh.rotation.set(0, 0, 0);
+    this.trailHistory.length = 0;
+    for (const ghost of this.trail) ghost.visible = false;
+    for (const line of this.speedLines) line.visible = false;
+  }
+
+  // 飞行拖尾：记录最近几帧位置，球速够快时把残影沿速度方向拉长、渐隐
+  _updateTrail() {
+    const speed = this.vel.length();
+    const active = speed > 11 && !this.holder && !this.frozen;
+    this.trailHistory.unshift(new THREE.Vector3(this.pos.x, this.y, this.pos.y));
+    if (this.trailHistory.length > 6) this.trailHistory.pop();
+    const intensity = THREE.MathUtils.clamp((speed - 11) / 26, 0, 1);
+    const dir = active
+      ? new THREE.Vector3(this.vel.x, 0, this.vel.y).normalize()
+      : new THREE.Vector3(0, 0, 1);
+    const tint = this.lastTouchTeam === 'blue' ? 0x4da8ff : 0xff5544;
+
+    for (let i = 0; i < this.trail.length; i++) {
+      const ghost = this.trail[i];
+      const point = this.trailHistory[i + 1];
+      ghost.visible = active && Boolean(point);
+      if (!ghost.visible) continue;
+      ghost.position.copy(point);
+      const uniforms = ghost.material.uniforms;
+      uniforms.uColor.value.setHex(tint);
+      uniforms.uAlpha.value = (0.42 - i * 0.085) * intensity;
+      uniforms.uSpeed.value = intensity * 0.7;
+      uniforms.uDir.value.copy(dir);
+    }
+    for (let i = 0; i < this.speedLines.length; i++) {
+      const line = this.speedLines[i];
+      line.visible = active && intensity > 0.12;
+      if (!line.visible) continue;
+      const back = 0.9 + i * 0.7;
+      line.position.set(this.pos.x - dir.x * back, this.y, this.pos.y - dir.z * back);
+      line.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      line.scale.set(1, 1, 1.2 + intensity * 1.8 + i * 0.35);
+      const uniforms = line.material.uniforms;
+      uniforms.uColor.value.setHex(tint);
+      uniforms.uAlpha.value = (0.3 - i * 0.07) * intensity;
+      uniforms.uSpeed.value = 0;
+    }
   }
 
   // 门将出球保护：从出球点开始的一段距离、一段时间内，对方碰不到球
@@ -1433,6 +1498,7 @@ export class Ball {
 
   update(dt) {
     this.bounceEvent = 0;
+    this._updateTrail();
     // 赤道光带：速度越快越亮，颜色跟随最后触球方
     if (this.band) {
       this.bandTime += dt;
