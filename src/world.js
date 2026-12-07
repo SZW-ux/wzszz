@@ -6,9 +6,9 @@ import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } 
 export const FIELD = {
   halfWidth: 34,         // 宽 68
   halfLength: 52.5,      // 长 105
-  goalHalfWidth: 3.66,   // 球门宽 7.32
-  goalDepth: 2.2,
-  goalHeight: 2.44,
+  goalHalfWidth: 5,      // 球门宽 10（侧斜俯视下按街机比例放大，场地仍为标准 105×68）
+  goalDepth: 2.6,
+  goalHeight: 3.2,       // 球门高 3.2
   penaltyDepth: 16.5,    // 罚球区深 16.5
   penaltyHalfWidth: 20.16, // 罚球区半宽 20.16
   goalAreaDepth: 5.5,    // 球门区深 5.5
@@ -41,13 +41,14 @@ function line(width, depth, x, z) {
 function buildGoal(scene, z, sign) {
   const { goalHalfWidth: gw, goalHeight: gh, goalDepth: gd } = FIELD;
   const frameColor = 0xf8fbf4;
-  const postWidth = 0.38;
+  // 门框画得比真实门柱粗一些：斜俯视下球门只有侧面，太细会看不清
+  const postWidth = 0.58;
   const backZ = z + sign * gd;
 
   // 门内暗色地面：斜俯视时这一块阴影能让球门立刻"认出"是门
   const mouth = new THREE.Mesh(
     new THREE.PlaneGeometry(gw * 2 + postWidth, gd + postWidth),
-    new THREE.MeshBasicMaterial({ color: 0x1b3a16 })
+    new THREE.MeshBasicMaterial({ color: 0x102e0b })
   );
   mouth.rotation.x = -Math.PI / 2;
   mouth.position.set(0, 0.022, z + (sign * gd) / 2);
@@ -76,7 +77,7 @@ function buildGoal(scene, z, sign) {
     transparent: true,
     side: THREE.DoubleSide,
     depthWrite: false,
-    opacity: 0.55,
+    opacity: 0.72,
   });
   const back = new THREE.Mesh(new THREE.PlaneGeometry(gw * 2, gh), netMaterial);
   back.position.set(0, gh / 2, backZ);
@@ -94,8 +95,8 @@ function buildGoal(scene, z, sign) {
   top.position.set(0, gh, z + (sign * gd) / 2);
   scene.add(top);
 
-  // 门线加粗
-  scene.add(line(gw * 2 + 0.5, 0.22, 0, z));
+  // 门线加粗，让球门在整块场地里更醒目
+  scene.add(line(gw * 2 + 0.9, 0.34, 0, z));
 }
 
 // 带观众的看台球场：远端高看台 + 近端低看台 + 两端看台，四面都有人。

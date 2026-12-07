@@ -29,7 +29,7 @@ scene.background = new THREE.Color(0x9fc6e8);
 
 // FC 热血足球式视角：正交斜俯视，屏幕横向 = 球场长边，球门在左右两侧
 const VIEW_SIZE = 56;
-const CAM_ELEVATION = THREE.MathUtils.degToRad(36);
+const CAM_ELEVATION = THREE.MathUtils.degToRad(44);
 const CAM_DISTANCE = 140;
 
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
@@ -37,7 +37,7 @@ const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
 // 窗口越窄，镜头越要退远，保证整条球场 + 两侧球门始终在画面里
 function updateFrustum() {
   const aspect = window.innerWidth / window.innerHeight;
-  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 9) / aspect;
+  const needView = (FIELD.halfLength * 2 + FIELD.goalDepth * 2 + 6) / aspect;
   const view = Math.max(VIEW_SIZE, needView);
   const halfWidth = (view * aspect) / 2;
   camera.left = -halfWidth;
@@ -1707,7 +1707,7 @@ function completeRestart() {
 }
 
 // 门柱与横梁是实体：球打在框上「铛」一声弹回场内，而不是穿过去
-const POST_RADIUS = 0.19;
+const POST_RADIUS = 0.29; // 与画面中加粗后的门柱宽度一致
 let postCooldown = 0;
 let bounceCooldown = 0;
 
