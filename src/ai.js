@@ -217,10 +217,10 @@ function chooseKeeperOutlet(player, team, allPlayers, dir, short) {
     const lane = Math.min(laneScore(player.pos, mate.pos, allPlayers, team), 7);
     const ahead = (mate.pos.y - player.pos.y) * dir;
     const call = mate.calling ? (mate.isHuman ? 2 : 1) : 0;
-    // 短传优先安全开阔；大脚压低「谁最靠前」的权重，让中后场队友也有机会
+    // 短传优先安全开阔；大脚要找真正靠前的队友，否则近处后卫被大脚轰过去会飞过头
     let score = short
       ? open * 1.0 + lane * 1.1 + call * 2 - d * 0.12 + Math.min(ahead, 12) * 0.25
-      : Math.min(ahead, 26) * 0.22 + open * 0.9 + lane * 0.6 - d * 0.03;
+      : Math.min(ahead, 26) * 0.8 + open * 0.7 + lane * 0.4 - d * 0.02 + (ahead < 8 ? -4 : 0);
     score += Math.random() * 3.4;
     if (mate === player.lastOutlet) score -= 5;
     if (score > bestScore) {
@@ -266,13 +266,16 @@ function planGoalkeeper(player, team, allPlayers, ball) {
     if (pick) {
       const mate = pick.mate;
       player.lastOutlet = mate;
-      const lead = useThrow ? 0.35 : 0.5;
+      // kickBall 出球点会在门将前方 1.45m，滞空约 0.5s(手抛)/0.85s(大脚)，按这个给提前量
+      const lead = useThrow ? 0.5 : 0.85;
       const spread = useThrow ? 0.9 : 2.2;
       const targetX = mate.pos.x + mate.vel.x * lead + (Math.random() - 0.5) * spread;
       const targetZ = mate.pos.y + mate.vel.y * lead;
+      // 第一落点 ≈ power*0.41(手抛) / power*0.67(大脚)，反解力度让球落在队友脚下而不是飞过头
+      const reach = Math.max(1, pick.d - 1.45);
       const power = useThrow
-        ? clamp(16 + pick.d * 1.5, 22, 42)
-        : clamp(36 + Math.abs(targetZ - player.pos.y) * 0.9, 46, 64);
+        ? clamp(reach * 2.4, 13, 40)
+        : clamp(reach * 1.5, 22, 62);
       const loft = useThrow ? 0.34 : 0.72;
       const type = useThrow ? 'throw' : 'shoot';
       // 球先留在手里完成蓄力动作，pendingKick 到点才真正出手
@@ -284,7 +287,7 @@ function planGoalkeeper(player, team, allPlayers, ball) {
       return;
     }
     // 极端情况一个队友都够不到：大脚踢向随机一侧的前场空当
-    if (aiKick(ball, player, (Math.random() - 0.5) * 16, dir * 20, 54, team, 'shoot', 0.72)) {
+    if (aiKick(ball, player, (Math.random() - 0.5) * 12, dir * 14, 24, team, 'shoot', 0.72)) {
       player.pendingKick.fromKeeper = true;
       player.lastOutlet = null;
       setIntent(player, 'hold', clamp(player.pos.x * 0.5, -4, 4), ownGoalZ, 0.35);
