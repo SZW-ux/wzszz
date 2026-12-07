@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>热血方块足球 · 金球制胜</title>
+  <title>热血方块足球 · 90分钟赛制</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -12,9 +12,12 @@
   <div id="flash" class="flash"></div>
 
   <div id="hud" class="hud hidden">
-    <div class="hud-side hud-red">红队 · 你</div>
-    <div class="hud-center">金球制胜 · 先进球即获胜</div>
-    <div class="hud-side hud-blue">蓝队 · AI</div>
+    <div class="hud-side hud-red">红队 <span id="score-red" class="score-num">0</span></div>
+    <div class="hud-center">
+      <div id="match-clock" class="match-clock">0'</div>
+      <div id="match-half" class="match-half">上半场</div>
+    </div>
+    <div class="hud-side hud-blue"><span id="score-blue" class="score-num">0</span> 蓝队</div>
   </div>
 
   <div id="stamina" class="stamina hidden">
@@ -28,9 +31,11 @@
   <div id="start-screen" class="overlay">
     <div class="panel">
       <h1>热血方块足球</h1>
-      <p class="subtitle">FC 像素风 · 11 人制 · 金球制胜</p>
+      <p class="subtitle">FC 像素风 · 11 人制 · 90 分钟</p>
       <div class="rules">
         <p>标准 11 人制：双方各 11 人（4-4-2），105×68 米场地、标准球门与禁区。</p>
+        <p>全场 90 分钟，上下半场各 45 分钟（现实时间各 4 分钟）；45' 后有 1~4 分钟随机伤停补时。</p>
+        <p>进球后比赛继续，由丢球方回中圈开球；中场休息后双方交换场地，终场按比分判胜平负。</p>
         <p>红队谁持球你就自动控制谁；无球时按 Tab 切换控制球员。</p>
         <p>越位：传球瞬间，接球人在对方半场且比球和倒数第二名防守球员更靠近球门即判越位，对方罚任意球。</p>
         <p>开球时对手退出中圈、双方各在本方半场；边线出界由场内最后触球方的对手手抛界外球。</p>
@@ -38,7 +43,7 @@
         <p>门将抱球、球门球、角球、手抛界外球、任意球都由你亲自开出，站着不开发会自动开出。</p>
         <p>门将持球超过 6 秒判违例，球权交给对方；刚出球时受保护，不能直接抢断。</p>
         <p>冲刺消耗体力，体力见底会退回普通跑速；射门打中门柱/横梁会弹回场内。</p>
-        <p>任意一方进球（包括乌龙球），比赛立即结束。</p>
+        <p>乌龙球同样计入比分（算在得分方名下）；终场比分相同为平局。</p>
       </div>
       <div class="controls">
         <div><span class="key">Tab</span> 切换控制球员</div>
@@ -51,7 +56,7 @@
         <div><span class="key">I</span> 挑射 / 高空球</div>
         <div><span class="key">L</span> 铲球抢断</div>
         <div><span class="key">M</span> 静音 / 开音效</div>
-        <div class="hint">从左往右进攻，球门在左右两侧，斜俯视像素视角</div>
+        <div class="hint">从左往右进攻，球门在左右两侧，斜俯视像素视角；下半场易边后镜头翻转，按键方向始终按屏幕来</div>
         <div class="hint">传球 / 射门方向 = 你当前的移动方向，地面箭头就是这一脚的落点方向</div>
         <div class="hint">传球 / 射门可长按蓄力，松开出脚，脚下方块条越满球速越快、飞得越远</div>
         <div class="hint">门将抱球：J 手抛球、K 大脚开球；界外球 J 近抛 / K 远抛；角球与球门球长按 J / K 用脚开</div>

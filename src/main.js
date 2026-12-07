@@ -17,6 +17,10 @@ const resultScreen = document.getElementById('result-screen');
 const resultTitle = document.getElementById('result-title');
 const resultText = document.getElementById('result-text');
 const goalTextEl = document.getElementById('goal-text');
+const scoreRedEl = document.getElementById('score-red');
+const scoreBlueEl = document.getElementById('score-blue');
+const clockEl = document.getElementById('match-clock');
+const halfEl = document.getElementById('match-half');
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x102008);
@@ -174,6 +178,25 @@ function checkOffsideAtReceipt(player) {
 
 let state = 'ready';
 let elapsed = 0;
+
+// ===== 90 分钟赛制 =====
+// 45 比赛分钟 = 现实 4 分钟，因此现实 1 秒推进 11.25 比赛秒
+const HALF_MATCH_SECONDS = 45 * 60;
+const HALF_REALTIME_SECONDS = 4 * 60;
+const MATCH_TIME_SCALE = HALF_MATCH_SECONDS / HALF_REALTIME_SECONDS;
+const HALFTIME_REALTIME_SECONDS = 5;
+const matchState = {
+  half: 1,              // 1 上半场 / 2 下半场
+  clock: 0,             // 本半场已进行的比赛秒数（0 ~ 2700 + 补时）
+  stoppage: 0,          // 本半场伤停补时（比赛秒）
+  stoppageAnnounced: false,
+  score: { red: 0, blue: 0 },
+  firstKickoff: 'red',  // 上半场开球方，下半场由对方开球
+};
+// 下半场双方交换场地：镜头与操作方向整体镜像，游戏内的攻防逻辑不变
+let sideSign = 1;
+let halftimeTimer = 0;
+
 let toastTimer = 0;
 let humanCallTimer = 0;
 let restartState = null;
@@ -314,6 +337,16 @@ function resetMatch() {
   keeperHoldOwner = null;
   winnerIsOwnGoal = false;
   ogPlayer = null;
+  // 90 分钟赛制：每局从 0:0、上半场第 1 分钟重新开始
+  matchState.half = 1;
+  matchState.clock = 0;
+  matchState.stoppage = 0;
+  matchState.stoppageAnnounced = false;
+  matchState.score.red = 0;
+  matchState.score.blue = 0;
+  sideSign = 1;
+  halftimeTimer = 0;
+  updateScoreboard();
   shakeTime = 0;
   followX = 0;
   followZ = 0;
@@ -324,10 +357,11 @@ function resetMatch() {
   sfx('whistle');
   // 真正的开球：双方退回本方半场、对手退出中圈，哪队开球每局随机
   const kickoffTeam = Math.random() < 0.5 ? 'red' : 'blue';
+  matchState.firstKickoff = kickoffTeam;
   beginRestart('kickoff', kickoffTeam, 0, 0);
 }
 
-// 进球瞬间：先停一拍慢慢庆祝，再弹结算面板
+// 进球瞬间：先停一拍慢慢庆祝，再回到中圈由丢球方开球，比赛继续
 let celebrateTimer = 0;
 let winnerTeam = 'red';
 let winnerIsOwnGoal = false;
@@ -338,12 +372,49 @@ function playerLabel(player) {
   return `${player.team === 'red' ? '红队' : '蓝队'} ${player.index + 1} 号`;
 }
 
+// 记分牌：比分、半场标识、比赛时钟（含伤停补时）
+let lastClockText = '';
+function updateScoreboard() {
+  if (scoreRedEl && scoreRedEl.textContent !== String(matchState.score.red)) {
+    scoreRedEl.textContent = matchState.score.red;
+  }
+  if (scoreBlueEl && scoreBlueEl.textContent !== String(matchState.score.blue)) {
+    scoreBlueEl.textContent = matchState.score.blue;
+  }
+  const halfText = matchState.half === 1 ? '上半场' : '下半场';
+  if (halfEl && halfEl.textContent !== halfText) halfEl.textContent = halfText;
+  if (clockEl) {
+    let text;
+    if (matchState.clock <= HALF_MATCH_SECONDS) {
+      const minute = Math.floor(matchState.clock / 60);
+      text = `${matchState.half === 1 ? minute : 45 + minute}'`;
+    } else {
+      const base = matchState.half === 1 ? 45 : 90;
+      const extra = Math.floor((matchState.clock - HALF_MATCH_SECONDS) / 60);
+      text = `${base}+${extra}'`;
+    }
+    if (text !== lastClockText) {
+      clockEl.textContent = text;
+      lastClockText = text;
+    }
+  }
+}
+
+function scoreText() {
+  return `${matchState.score.red} : ${matchState.score.blue}`;
+}
+
 function startCelebration(winner, ownGoalBy = null) {
   winnerTeam = winner;
   winnerIsOwnGoal = Boolean(ownGoalBy);
   ogPlayer = ownGoalBy || null;
+  // 进球记在得分方名下；乌龙球同样算得分方进球
+  matchState.score[winner] += 1;
+  // 补时阶段进球，按半分钟补回庆祝与重新开球耗掉的时间
+  if (matchState.clock > HALF_MATCH_SECONDS) matchState.stoppage += 30;
+  updateScoreboard();
   state = 'celebrate';
-  celebrateTimer = 2.2;
+  celebrateTimer = 2.4;
   resetCharge();
   addShake(0.9, 0.55);
   sfx('goal');
@@ -365,24 +436,65 @@ function startCelebration(winner, ownGoalBy = null) {
     if (winnerIsOwnGoal) goalTextEl.classList.add('goal-own');
   }
   if (winnerIsOwnGoal) {
-    showToast(`${playerLabel(ogPlayer)} 自摆乌龙，${winner === 'red' ? '红队' : '蓝队'}获胜`, 2400);
+    showToast(`${playerLabel(ogPlayer)} 自摆乌龙 · ${winner === 'red' ? '红队' : '蓝队'}得分`, 2400);
   }
 }
 
-function endMatch(winner) {
-  winnerTeam = winner;
+// 庆祝结束：丢球方在中圈开球，比赛继续，而不是直接分出胜负
+function resumeAfterGoal() {
+  const conceding = winnerTeam === 'red' ? 'blue' : 'red';
+  for (const player of players) player.emote = null;
+  if (goalTextEl) goalTextEl.classList.add('hidden');
+  ball.holder = null;
+  ball.reset();
+  beginRestart('kickoff', conceding, 0, 0);
+  state = 'playing';
+  showToast(`${winnerTeam === 'red' ? '红队' : '蓝队'}进球 · ${conceding === 'red' ? '红队' : '蓝队'}中圈开球`, 1800);
+}
+
+// 半场时间（含补时）走完：上半场进休息，下半场直接终场
+function endHalf() {
+  resetCharge();
+  sfx('whistle');
+  if (matchState.half === 1) {
+    state = 'halftime';
+    halftimeTimer = HALFTIME_REALTIME_SECONDS;
+    if (goalTextEl) {
+      goalTextEl.innerHTML = 'HALFTIME<span class="goal-sub">中场休息 · 双方交换场地</span>';
+      goalTextEl.classList.remove('hidden', 'goal-red', 'goal-blue', 'goal-own');
+    }
+    showToast(`上半场结束 ${scoreText()} · 中场休息`, 2600);
+  } else {
+    endMatch();
+  }
+}
+
+function beginSecondHalf() {
+  matchState.half = 2;
+  matchState.clock = 0;
+  matchState.stoppage = 0;
+  matchState.stoppageAnnounced = false;
+  sideSign = -1; // 易边再战：镜头与操作方向镜像
+  updateScoreboard();
+  for (const player of players) player.stamina = Math.min(1, player.stamina + 0.45);
+  if (goalTextEl) goalTextEl.classList.add('hidden');
+  sfx('whistle');
+  const secondKickoff = matchState.firstKickoff === 'red' ? 'blue' : 'red';
+  beginRestart('kickoff', secondKickoff, 0, 0);
+  state = 'playing';
+  showToast('下半场开始 · 双方交换场地', 2200);
+}
+
+function endMatch() {
   state = 'finished';
   resetCharge();
   hud.classList.add('hidden');
   resultScreen.classList.remove('hidden');
   if (goalTextEl) goalTextEl.classList.add('hidden');
-  const winnerLabel = winner === 'red' ? '红队' : '蓝队';
-  resultTitle.textContent = `${winnerLabel}获胜`;
-  if (winnerIsOwnGoal) {
-    resultText.textContent = `金球制胜！${playerLabel(ogPlayer)} 自摆乌龙，${winnerLabel}收下大礼。`;
-  } else {
-    resultText.textContent = `金球制胜！${winnerLabel}进球，比赛结束。`;
-  }
+  const red = matchState.score.red;
+  const blue = matchState.score.blue;
+  resultTitle.textContent = red > blue ? '红队获胜' : red < blue ? '蓝队获胜' : '平局';
+  resultText.textContent = `全场结束 · 红队 ${red} : ${blue} 蓝队`;
 }
 
 document.getElementById('start-button').addEventListener('click', () => {
@@ -670,9 +782,10 @@ function updateHuman(dt) {
     return;
   }
 
-  // 屏幕左右 = 世界 z 轴（球门在左右两侧），屏幕上下 = 世界 x 轴
-  let mx = (input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0);
-  let mz = (input.isDown('KeyA') ? 1 : 0) - (input.isDown('KeyD') ? 1 : 0);
+  // 屏幕左右 = 世界 z 轴（球门在左右两侧），屏幕上下 = 世界 x 轴。
+  // 下半场交换场地后镜头镜像，操作方向也要跟着镜像，按 D 依然是往屏幕右侧跑。
+  let mx = ((input.isDown('KeyS') ? 1 : 0) - (input.isDown('KeyW') ? 1 : 0)) * sideSign;
+  let mz = ((input.isDown('KeyA') ? 1 : 0) - (input.isDown('KeyD') ? 1 : 0)) * sideSign;
   const length = Math.hypot(mx, mz);
 
   // 体力：冲刺时掉，走路/站着回。见底之后就加不了速，只能按普通速度跑
@@ -1406,7 +1519,14 @@ function animate() {
     shakeZ = (Math.random() - 0.5) * amount;
     if (shakeTime <= 0) shakeStrength = 0;
   }
-  camera.position.set(camBase.x + followX + shakeX, camBase.y + shakeY, camBase.z + followZ + shakeZ);
+  // 下半场易边：镜头绕场心转 180°，画面上两队交换球门，玩家操作方向在 updateHuman 里同步镜像
+  camera.position.set(
+    sideSign * (camBase.x + followX) + shakeX,
+    camBase.y + shakeY,
+    sideSign * (camBase.z + followZ) + shakeZ
+  );
+  // 易边后相机到了场地的另一侧，必须重新看向场心，否则会朝场外拍出黑屏
+  camera.lookAt(0, 0, 0);
 
   if (state === 'playing') {
     if (input.consume('KeyM')) {
@@ -1528,6 +1648,25 @@ function animate() {
       humanCallTimer -= dt;
       if (humanCallTimer <= 0) human.calling = false;
     }
+
+    // 90 分钟比赛时钟：现实 4 分钟跑完 45 比赛分钟；到点后进入随机伤停补时
+    matchState.clock += dt * MATCH_TIME_SCALE;
+    if (!matchState.stoppageAnnounced && matchState.clock >= HALF_MATCH_SECONDS) {
+      matchState.stoppageAnnounced = true;
+      matchState.stoppage = (1 + Math.floor(Math.random() * 4)) * 60; // 1~4 分钟
+      showToast(`伤停补时 ${matchState.stoppage / 60} 分钟`, 2200);
+    }
+    if (matchState.clock >= HALF_MATCH_SECONDS + matchState.stoppage) endHalf();
+  }
+
+  if (state === 'halftime') {
+    halftimeTimer -= dt;
+    for (const player of players) {
+      player.vel.set(0, 0);
+      player.update(dt, elapsed);
+    }
+    ball.update(dt);
+    if (halftimeTimer <= 0) beginSecondHalf();
   }
 
   if (state === 'celebrate') {
@@ -1539,8 +1678,10 @@ function animate() {
       player.update(dt, elapsed);
     }
     ball.update(dt);
-    if (celebrateTimer <= 0) endMatch(winnerTeam);
+    if (celebrateTimer <= 0) resumeAfterGoal();
   }
+
+  updateScoreboard();
 
   if (toastTimer > 0) {
     toastTimer -= dt * 1000;

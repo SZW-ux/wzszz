@@ -75,8 +75,8 @@ html, body {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 8px 16px;
+  gap: 22px;
+  padding: 7px 20px;
   background: rgba(10, 14, 8, 0.88);
   border: 3px solid #0a0f06;
   box-shadow: inset 0 0 0 2px #3a4630, 4px 4px 0 rgba(0, 0, 0, 0.5);
@@ -129,7 +129,37 @@ html, body {
 
 .hud-red { color: var(--red); text-shadow: 2px 2px 0 #4a0f0a; }
 .hud-blue { color: var(--blue); text-shadow: 2px 2px 0 #0a2450; }
-.hud-center { color: var(--accent); font-size: 13px; text-shadow: 2px 2px 0 #4a3a00; }
+.score-num {
+  display: inline-block;
+  min-width: 24px;
+  margin-left: 6px;
+  font-family: 'Press Start 2P', 'Courier New', monospace;
+  font-size: 26px;
+  line-height: 1;
+  text-align: center;
+  vertical-align: -3px;
+}
+.hud-blue .score-num { margin-left: 0; margin-right: 6px; }
+.hud-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--accent);
+  text-shadow: 2px 2px 0 #4a3a00;
+}
+.match-clock {
+  font-family: 'Press Start 2P', 'Courier New', monospace;
+  font-size: 22px;
+  line-height: 1;
+  letter-spacing: 1px;
+}
+.match-half {
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: var(--muted);
+  text-shadow: none;
+}
 
 .toast {
   position: fixed;
