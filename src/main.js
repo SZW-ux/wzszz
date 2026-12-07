@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createWorld, FIELD } from './world.js';
+import { createWorld, FIELD, updateStadium } from './world.js';
 import { Player, Ball } from './entities.js';
 import { createInput } from './input.js';
 import { updateAI, kickBall, resetAI, startTackle, separate, setKickListener } from './ai.js';
@@ -1803,6 +1803,7 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   elapsed += dt;
   updateShaderTime(elapsed);
+  updateStadium(elapsed);
 
   // 镜头轻微跟随球，形成斜俯视摇摄；击球/进球时叠加像素震动
   const targetFollowZ = THREE.MathUtils.clamp(ball.pos.y * 0.13, -1.6, 1.6);

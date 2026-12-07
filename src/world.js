@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyGrassShader } from './shaders.js';
-import { pitchTexture, surroundTexture, netTexture, partTexture } from './textures.js';
+import { pitchTexture, surroundTexture, netTexture, partTexture, crowdTexture } from './textures.js';
 
 // 11 人制场地：按标准 105×68 的比例缩放，保留街机可玩性
 export const FIELD = {
@@ -98,64 +98,162 @@ function buildGoal(scene, z, sign) {
   scene.add(line(gw * 2 + 0.5, 0.22, 0, z));
 }
 
-// 露天球场：不要贴着边线的看台和高广告墙，只用低矮围栏和远处树木勾出边界。
-// 摄像机在 +x 一侧，所以近侧只放矮灌木，远处才放树，避免挡住球场。
-function buildOpenSurrounds(scene, hw, hl) {
-  const fenceX = hw + 9;
-  const fenceZ = hl + 9;
-  const postColor = 0x6b7a5f;
-  const railColor = 0xe8eee4;
-  const postStep = 8;
+// 带观众的看台球场：远端高看台 + 近端低看台 + 两端看台，四面都有人。
+// 摄像机在 +x 上方，所以近端看台退得更远、层数更少，不会挡住球场。
+// 观众用 InstancedMesh 做成真实的像素小人，部分会起立挥手，不再是远处一片模糊的点。
+const CROWD_SHIRTS = [
+  0xc9412f, 0x2f6fc0, 0xe0b53a, 0x2f8a53, 0xdcdcd4,
+  0x8a3fa0, 0xe08c3a, 0x34495e, 0xf2f2ec, 0x1f7a8c,
+];
+const CROWD_SKINS = [0xd9b48c, 0xc39a72, 0xedd3b3, 0x8d5a3c];
 
-  // 稀疏的围栏立柱 + 两道细横杆：看得出边界，但不把场地围死
-  for (let z = -fenceZ; z <= fenceZ; z += postStep) {
-    scene.add(box(0.16, 1.05, 0.16, postColor, -fenceX, 0.52, z));
-    scene.add(box(0.16, 1.05, 0.16, postColor, fenceX, 0.52, z));
-  }
-  for (let x = -fenceX; x <= fenceX; x += postStep) {
-    scene.add(box(0.16, 1.05, 0.16, postColor, x, 0.52, -fenceZ));
-    scene.add(box(0.16, 1.05, 0.16, postColor, x, 0.52, fenceZ));
-  }
-  for (const side of [-1, 1]) {
-    scene.add(box(0.09, 0.09, fenceZ * 2, railColor, side * fenceX, 0.95, 0));
-    scene.add(box(fenceX * 2, 0.09, 0.09, railColor, 0, 0.95, side * fenceZ));
-  }
+let crowdBody = null;
+let crowdHead = null;
+const cheering = [];
+const crowdDummy = new THREE.Object3D();
 
-  const treeTrunk = 0x5a3d24;
-  const treeColors = [0x2e6b32, 0x39773a, 0x245b29];
-  const addTree = (x, z, scale) => {
-    const color = treeColors[Math.abs(Math.round(x + z)) % treeColors.length];
-    scene.add(box(0.5 * scale, 2.1 * scale, 0.5 * scale, treeTrunk, x, 1.05 * scale, z));
-    scene.add(box(2.5 * scale, 1.9 * scale, 2.5 * scale, color, x, 2.7 * scale, z));
-    scene.add(box(1.7 * scale, 1.3 * scale, 1.7 * scale, color, x, 3.8 * scale, z));
+function buildStadium(scene, hw, hl) {
+  const seats = [];
+  const step = 2.6;
+  const rise = 0.82;
+
+  // 一侧看台：axis 决定看台沿 x 还是 z 延伸，sign 指向远离球场的方向
+  const addStand = (axis, sign, near, rows, from, to, baseY) => {
+    const length = to - from;
+    const mid = (from + to) / 2;
+    for (let r = 0; r < rows; r++) {
+      const distance = near + r * step;
+      const y = baseY + r * rise;
+      // 阶梯看台底座，越往后越高
+      if (axis === 'x') {
+        scene.add(box(step + 0.4, y + 0.4, length, 0x1d2635, sign * distance, (y + 0.4) / 2 - 0.2, mid));
+      } else {
+        scene.add(box(length, y + 0.4, step + 0.4, 0x1d2635, mid, (y + 0.4) / 2 - 0.2, sign * distance));
+      }
+      // 每个座位放一名观众，横向间隔 1.1 米，密的像满场
+      const count = Math.max(1, Math.floor(length / 1.1));
+      for (let i = 0; i < count; i++) {
+        const along = from + (i + 0.5) * (length / count) + (Math.random() - 0.5) * 0.3;
+        const across = distance + (Math.random() - 0.5) * 0.4;
+        const seat = axis === 'x'
+          ? { x: sign * across, y, z: along }
+          : { x: along, y, z: sign * across };
+        seats.push(seat);
+      }
+    }
   };
-  const addBush = (x, z) => {
-    scene.add(box(1.8, 0.8, 2.2, 0x3f7a36, x, 0.4, z));
-  };
 
-  // 远端（-x）和两条底线外侧的树：错落排布，留出大片天空和草地
-  for (let i = 0; i < 14; i++) {
-    const row = Math.floor(i / 5);
-    addTree(-hw - 20 - row * 11, -hl - 14 + (i % 5) * 13, 0.85 + (i % 3) * 0.16);
+  // 屏幕上方（-x）：四层高看台；屏幕下方（+x）：三层低看台，退到 11 米外
+  addStand('x', -1, hw + 5.5, 4, -hl - 7, hl + 7, 0.55);
+  addStand('x', 1, hw + 11, 3, -hl - 5, hl + 5, 0.4);
+  // 两端球门后各三层看台
+  addStand('z', -1, hl + 5.5, 3, -hw - 5, hw + 5, 0.5);
+  addStand('z', 1, hl + 5.5, 3, -hw - 5, hw + 5, 0.5);
+
+  const total = seats.length;
+  crowdBody = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.6, 0.78, 0.6),
+    new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    total
+  );
+  crowdHead = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.42, 0.42, 0.42),
+    new THREE.MeshLambertMaterial({ color: 0xffffff }),
+    total
+  );
+  const shirtColor = new THREE.Color();
+  const skinColor = new THREE.Color();
+  for (let i = 0; i < total; i++) {
+    const seat = seats[i];
+    crowdDummy.position.set(seat.x, seat.y + 0.39, seat.z);
+    crowdDummy.scale.setScalar(1);
+    crowdDummy.updateMatrix();
+    crowdBody.setMatrixAt(i, crowdDummy.matrix);
+    shirtColor.setHex(CROWD_SHIRTS[Math.floor(Math.random() * CROWD_SHIRTS.length)]);
+    crowdBody.setColorAt(i, shirtColor);
+
+    crowdDummy.position.y = seat.y + 0.99;
+    crowdDummy.updateMatrix();
+    crowdHead.setMatrixAt(i, crowdDummy.matrix);
+    skinColor.setHex(CROWD_SKINS[Math.floor(Math.random() * CROWD_SKINS.length)]);
+    crowdHead.setColorAt(i, skinColor);
+
+    // 约 18% 的观众站起挥手，每帧只更新这些人，开销很小
+    if (Math.random() < 0.18) {
+      cheering.push({
+        index: i,
+        x: seat.x,
+        y: seat.y,
+        z: seat.z,
+        phase: Math.random() * Math.PI * 2,
+        speed: 2.4 + Math.random() * 2.6,
+      });
+    }
   }
-  for (let i = 0; i < 9; i++) {
-    const x = -hw - 6 + i * 8;
-    addTree(x, hl + 19, 0.8 + (i % 3) * 0.14);
-    addTree(x, -hl - 19, 0.8 + ((i + 1) % 3) * 0.14);
+  crowdBody.instanceMatrix.needsUpdate = true;
+  crowdHead.instanceMatrix.needsUpdate = true;
+  scene.add(crowdBody, crowdHead);
+
+  // 看台深处再铺一层人群贴图，填补立体小人之间的空隙，远看像坐满了一样
+  const backMap = crowdTexture.clone();
+  backMap.wrapS = THREE.RepeatWrapping;
+  backMap.wrapT = THREE.RepeatWrapping;
+  backMap.repeat.set((hl * 2 + 14) / 6, 1);
+  backMap.needsUpdate = true;
+  const backdrop = new THREE.Mesh(
+    new THREE.PlaneGeometry(hl * 2 + 14, 3.4),
+    new THREE.MeshLambertMaterial({ map: backMap })
+  );
+  backdrop.rotation.y = Math.PI / 2;
+  backdrop.position.set(-hw - 15.6, 3.4, 0);
+  scene.add(backdrop);
+
+  // 远端顶棚，给高看台一个"主场"轮廓
+  scene.add(box(5.5, 0.35, hl * 2 + 18, 0x2b394b, -hw - 10, 5.6, 0));
+  scene.add(box(0.3, 1.1, hl * 2 + 18, 0x3c4d63, -hw - 13, 5.05, 0));
+
+  // 看台前的低广告牌：短段拼接，颜色交替，不挡球场
+  const adColors = [0xc9412f, 0x2f6fc0, 0xe0b53a, 0x2f8a53, 0xdcdcd4, 0x8a3fa0];
+  const segments = 12;
+  for (const sign of [-1, 1]) {
+    const x = sign === -1 ? -hw - 4.2 : hw + 9.7;
+    for (let i = 0; i < segments; i++) {
+      const z = -hl - 4 + ((i + 0.5) * (hl * 2 + 8)) / segments;
+      scene.add(box(0.35, 1.25, (hl * 2 + 8) / segments - 0.4, adColors[i % adColors.length], x, 0.63, z));
+    }
   }
-  // 近侧（摄像机方向）只放矮灌木，既有层次又不遮球场
-  for (let i = 0; i < 11; i++) {
-    addBush(hw + 17, -hl + i * ((hl * 2) / 10));
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 8; i++) {
+      const x = -hw - 4 + ((i + 0.5) * (hw * 2 + 8)) / 8;
+      scene.add(box((hw * 2 + 8) / 8 - 0.4, 1.25, 0.35, adColors[(i + 2) % adColors.length], x, 0.63, sign * (hl + 4.2)));
+    }
   }
 
-  // 几片淡淡的云，强化了"露天"而不是室内球场的空间感
-  const cloudMaterial = { transparent: true, opacity: 0.78, depthWrite: false };
-  for (let i = 0; i < 6; i++) {
-    const x = -74 - i * 15;
-    const z = -58 + i * 23;
-    scene.add(box(15, 0.7, 3.2, 0xffffff, x, 25, z, cloudMaterial));
-    scene.add(box(9, 0.7, 2.8, 0xffffff, x - 3, 26, z + 1.4, cloudMaterial));
+  // 少量淡云：保留白天户外的空间感
+  const cloudMaterial = { transparent: true, opacity: 0.72, depthWrite: false };
+  for (let i = 0; i < 5; i++) {
+    const x = -82 - i * 15;
+    const z = -58 + i * 25;
+    scene.add(box(15, 0.7, 3.2, 0xffffff, x, 26, z, cloudMaterial));
+    scene.add(box(9, 0.7, 2.8, 0xffffff, x - 3, 27, z + 1.4, cloudMaterial));
   }
+}
+
+// 每帧让挥手的观众起立坐下，画面一角会看到人群在动
+export function updateStadium(time) {
+  if (!crowdBody || !crowdHead) return;
+  for (const fan of cheering) {
+    const lift = Math.max(0, Math.sin(time * fan.speed + fan.phase)) * 0.42;
+    crowdDummy.position.set(fan.x, fan.y + 0.39 + lift, fan.z);
+    crowdDummy.scale.setScalar(1);
+    crowdDummy.updateMatrix();
+    crowdBody.setMatrixAt(fan.index, crowdDummy.matrix);
+    crowdDummy.position.y = fan.y + 0.99 + lift;
+    crowdDummy.updateMatrix();
+    crowdHead.setMatrixAt(fan.index, crowdDummy.matrix);
+  }
+  crowdBody.instanceMatrix.needsUpdate = true;
+  crowdHead.instanceMatrix.needsUpdate = true;
 }
 
 function buildCornerFlag(scene, x, z) {
@@ -168,7 +266,7 @@ function buildCornerFlag(scene, x, z) {
 export function createWorld(scene) {
   const { halfWidth: hw, halfLength: hl, goalHalfWidth: gw } = FIELD;
 
-  // 露天球场：大片场外草地一直铺到远处，再用雾融进天空，不再被看台墙截断
+  // 带看台的球场：场外草地铺到远处，与看台后的天空和雾自然衔接
   const outerSizeX = hw * 2 + 240;
   const outerSizeZ = hl * 2 + 240;
   const surround = surroundTexture.clone();
@@ -298,7 +396,7 @@ export function createWorld(scene) {
 
   // 远处草地淡入天空；球场本体离摄像机约 140，雾从 190 之后才生效
   scene.fog = new THREE.Fog(0x9fc6e8, 190, 350);
-  buildOpenSurrounds(scene, hw, hl);
+  buildStadium(scene, hw, hl);
 
   buildCornerFlag(scene, -hw, -hl);
   buildCornerFlag(scene, hw, -hl);
